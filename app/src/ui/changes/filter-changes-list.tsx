@@ -1132,6 +1132,19 @@ export class FilterChangesList extends React.Component<
   }
 
   private onChangedFileDoubleClick = (item: IChangesListItem) => {
+    if (item.change.status.submoduleStatus !== undefined) {
+      if (item.change.status.kind === AppFileStatusKind.Deleted) {
+        this.props.dispatcher.postError(
+          new Error('Cannot open a deleted submodule.')
+        )
+        return
+      }
+      const path = Path.join(this.props.repository.path, item.change.path)
+      void this.props.dispatcher
+        .openOrAddRepository(path)
+        .catch(error => this.props.dispatcher.postError(error))
+      return
+    }
     this.props.onOpenItemInExternalEditor(item.change.path)
   }
 

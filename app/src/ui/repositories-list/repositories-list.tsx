@@ -21,6 +21,7 @@ import { PopupType } from '../../models/popup'
 import { encodePathAsUrl } from '../../lib/path'
 import { TooltippedContent } from '../lib/tooltipped-content'
 import memoizeOne from 'memoize-one'
+import pLimit from 'p-limit'
 import { KeyboardShortcut } from '../keyboard-shortcut/keyboard-shortcut'
 import { generateRepositoryListContextMenu } from '../repositories-list/repository-list-item-context-menu'
 import { enableWorktreeSupport } from '../../lib/feature-flag'
@@ -33,6 +34,11 @@ import {
 } from '../../lib/stores/custom-command-store'
 
 const BlankSlateImage = encodePathAsUrl(__dirname, 'static/empty-no-repo.svg')
+
+export interface ISubmoduleCacheEntry {
+  readonly path: string
+  readonly entries: ReadonlyArray<string>
+}
 
 interface IRepositoriesListProps {
   readonly customCommandTask?:
@@ -86,11 +92,14 @@ interface IRepositoriesListProps {
   readonly filterText: string
 
   readonly dispatcher: Dispatcher
+  readonly managedSubmoduleRepository: Repository | null
+  readonly submoduleCache: Map<number, ISubmoduleCacheEntry>
 }
 
 interface IRepositoriesListState {
   readonly newRepositoryMenuExpanded: boolean
   readonly selectedItem: IRepositoryListItem | null
+  readonly submodules: ReadonlyMap<number, ISubmoduleCacheEntry>
 }
 
 const RowHeight = 29
@@ -123,6 +132,9 @@ export class RepositoriesList extends React.Component<
   IRepositoriesListProps,
   IRepositoriesListState
 > {
+  private readonly submoduleLimit = pLimit(4)
+  private readonly submoduleRequests = new Map<number, number>()
+  private mounted = false
   /**
    * A memoized function for grouping repositories for display
    * in the FilterList. The group will not be recomputed as long
@@ -161,11 +173,99 @@ export class RepositoriesList extends React.Component<
     this.state = {
       newRepositoryMenuExpanded: false,
       selectedItem: null,
+      submodules: new Map(props.submoduleCache),
     }
+  }
+
+  public componentDidMount() {
+    this.mounted = true
+    for (const repository of this.props.repositories) {
+      if (repository instanceof Repository && !repository.missing) {
+        this.loadSubmodules(repository)
+      }
+    }
+  }
+
+  public componentDidUpdate(prevProps: IRepositoriesListProps) {
+    if (prevProps.repositories !== this.props.repositories) {
+      for (const repository of this.props.repositories) {
+        if (!(repository instanceof Repository) || repository.missing) {
+          continue
+        }
+        const previous = prevProps.repositories.find(
+          candidate => candidate.id === repository.id
+        )
+        if (
+          !(previous instanceof Repository) ||
+          previous.missing ||
+          previous.path !== repository.path
+        ) {
+          this.loadSubmodules(repository)
+        }
+      }
+    }
+
+    const managed = prevProps.managedSubmoduleRepository
+    if (
+      managed !== null &&
+      this.props.managedSubmoduleRepository !== managed &&
+      this.props.repositories.some(
+        repository =>
+          repository instanceof Repository &&
+          !repository.missing &&
+          repository.id === managed.id &&
+          repository.path === managed.path
+      )
+    ) {
+      this.loadSubmodules(managed)
+    }
+  }
+
+  public componentWillUnmount() {
+    this.mounted = false
+  }
+
+  private loadSubmodules(repository: Repository) {
+    const request = (this.submoduleRequests.get(repository.id) ?? 0) + 1
+    this.submoduleRequests.set(repository.id, request)
+    void this.submoduleLimit(async () => {
+      if (
+        !this.mounted ||
+        this.submoduleRequests.get(repository.id) !== request
+      ) {
+        return
+      }
+      try {
+        const entries = await this.props.dispatcher.listSubmodules(repository)
+        if (
+          this.mounted &&
+          this.submoduleRequests.get(repository.id) === request &&
+          this.props.repositories.some(
+            candidate =>
+              candidate instanceof Repository &&
+              !candidate.missing &&
+              candidate.id === repository.id &&
+              candidate.path === repository.path
+          )
+        ) {
+          const cached = {
+            path: repository.path,
+            entries: entries.map(entry => entry.path),
+          }
+          this.props.submoduleCache.set(repository.id, cached)
+          this.setState(state => ({
+            submodules: new Map(state.submodules).set(repository.id, cached),
+          }))
+        }
+      } catch (error) {
+        log.error(`Failed to load submodules for ${repository.path}`, error)
+      }
+    })
   }
 
   private renderItem = (item: IRepositoryListItem, matches: IMatches) => {
     const repository = item.repository
+    const submodules = this.getSubmodules(repository)
     const task =
       this.props.customCommandTasks?.get(getRepositoryKey(repository)) ??
       (commandBelongsToRepository(this.props.customCommandTask, repository)
@@ -180,6 +280,7 @@ export class RepositoriesList extends React.Component<
         matches={matches}
         aheadBehind={item.aheadBehind}
         changedFilesCount={item.changedFilesCount}
+        submodules={submodules}
       />
     )
   }
@@ -217,6 +318,7 @@ export class RepositoriesList extends React.Component<
     const uncommittedChangesTooltip = hasChanges
       ? `There are uncommitted changes in this repository.`
       : null
+    const submodules = this.getSubmodules(repository)
 
     const ahead = aheadBehind?.ahead ?? 0
     const behind = aheadBehind?.behind ?? 0
@@ -232,6 +334,12 @@ export class RepositoriesList extends React.Component<
           <div className="label">Path: </div>
           {repository.path}
         </div>
+        {submodules !== undefined && submodules.length > 0 && (
+          <div>
+            <div className="label">Submodules: </div>
+            {submodules.join(', ')}
+          </div>
+        )}
         {aheadBehindTooltip && (
           <div>
             <div className="label">
@@ -255,6 +363,14 @@ export class RepositoriesList extends React.Component<
         )}
       </div>
     )
+  }
+
+  private getSubmodules(repository: Repositoryish) {
+    if (!(repository instanceof Repository) || repository.missing) {
+      return undefined
+    }
+    const cached = this.state.submodules.get(repository.id)
+    return cached?.path === repository.path ? cached.entries : undefined
   }
 
   private getGroupLabel(group: RepositoryListGroup) {
@@ -314,6 +430,7 @@ export class RepositoriesList extends React.Component<
       externalEditorLabel: this.props.externalEditorLabel,
       onChangeRepositoryAlias: this.onChangeRepositoryAlias,
       onRemoveRepositoryAlias: this.onRemoveRepositoryAlias,
+      onManageSubmodules: this.onManageSubmodules,
       onViewOnGitHub: this.props.onViewOnGitHub,
       onCreateWorktree: enableWorktreeSupport()
         ? this.onCreateWorktree
@@ -353,7 +470,6 @@ export class RepositoriesList extends React.Component<
     const selectedItem =
       this.state.selectedItem ??
       this.getSelectedListItem(groups, this.props.selectedRepository)
-
     return (
       <div className="repository-list">
         <SectionFilterList<IRepositoryListItem, RepositoryListGroup>
@@ -373,6 +489,7 @@ export class RepositoriesList extends React.Component<
             customCommandTasks: this.props.customCommandTasks,
             repositories: this.props.repositories,
             filterText: this.props.filterText,
+            submodules: this.state.submodules,
           }}
           onItemContextMenu={this.onItemContextMenu}
           getGroupAriaLabel={this.getGroupAriaLabelGetter(groups)}
@@ -481,6 +598,13 @@ export class RepositoriesList extends React.Component<
 
   private onRemoveRepositoryAlias = (repository: Repository) => {
     this.props.dispatcher.changeRepositoryAlias(repository, null)
+  }
+
+  private onManageSubmodules = (repository: Repository) => {
+    this.props.dispatcher.showPopup({
+      type: PopupType.ManageSubmodules,
+      repository,
+    })
   }
 
   private onCreateWorktree = (repository: Repository) => {

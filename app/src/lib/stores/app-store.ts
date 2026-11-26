@@ -224,6 +224,7 @@ import {
   isCoAuthoredByTrailer,
   pull as pullRepo,
   push as pushRepo,
+  pushTag,
   renameBranch,
   saveGitIgnore,
   appendIgnoreRule,
@@ -261,6 +262,7 @@ import {
   getBranchMergeBaseDiff,
   checkoutCommit,
   getRemoteURL,
+  getAllTags,
   getGlobalConfigPath,
   getFilesDiffText,
   TerminalOutput,
@@ -268,6 +270,9 @@ import {
   git,
   revertFileChanges,
   matchesCommitSearch,
+  addSubmodule,
+  listSubmodules,
+  removeSubmodule,
 } from '../git'
 import {
   installGlobalLFSFilters,
@@ -301,6 +306,7 @@ import { MergeTreeResult } from '../../models/merge'
 import { promiseWithMinimumTimeout } from '../promise'
 import { BackgroundFetcher } from './helpers/background-fetcher'
 import { RepositoryStateCache } from './repository-state-cache'
+import { SubmoduleEntry } from '../../models/submodule'
 import { readEmoji } from '../read-emoji'
 import { Emoji } from '../emoji'
 import { GitStoreCache } from './git-store-cache'
@@ -4219,6 +4225,29 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _listSubmodules(
+    repository: Repository
+  ): Promise<ReadonlyArray<SubmoduleEntry>> {
+    return listSubmodules(repository, { failOnError: true, recursive: false })
+  }
+
+  public async _addSubmodule(
+    repository: Repository,
+    url: string,
+    submodulePath: string
+  ): Promise<void> {
+    await addSubmodule(repository, url, submodulePath)
+    await this._refreshRepository(repository)
+  }
+
+  public async _removeSubmodule(
+    repository: Repository,
+    submodulePath: string
+  ): Promise<void> {
+    await removeSubmodule(repository, submodulePath)
+    await this._refreshRepository(repository)
+  }
+
   public async _refreshRepository(repository: Repository): Promise<void> {
     if (repository.missing) {
       return
@@ -5334,6 +5363,62 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return this.withRefreshedGitHubRepository(repository, repository => {
       return this.performPush(repository, options)
     })
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _pushTag(
+    repository: Repository,
+    tagName: string,
+    commitSha: string
+  ): Promise<void> {
+    return this.withRefreshedGitHubRepository(repository, repository =>
+      this.withPushPullFetch(repository, async () => {
+        const gitStore = this.gitStoreCache.get(repository)
+        try {
+          await gitStore.performFailableOperation(async () => {
+            const branch = this.getBranchToPush(repository)
+            const remote = this.repositoryStateCache.get(repository).remote
+            if (branch === undefined || remote === null) {
+              throw new Error(
+                'No push remote is available for this repository.'
+              )
+            }
+
+            const remoteName = branch.upstreamRemoteName || remote.name
+            const targetRemote =
+              remoteName === remote.name
+                ? remote
+                : gitStore.remotes.find(r => r.name === remoteName)
+            if (targetRemote === undefined) {
+              throw new Error(`Could not find remote ${remoteName}.`)
+            }
+
+            const localTags = await getAllTags(repository)
+            if (localTags.get(tagName) !== commitSha) {
+              throw new Error(`Tag ${tagName} no longer points to this commit.`)
+            }
+
+            this.updatePushPullFetchProgress(repository, {
+              kind: 'push',
+              title: `Pushing tag ${tagName} to ${remoteName}`,
+              value: 0,
+              remote: remoteName,
+              branch: branch.name,
+            })
+
+            let aborted = false
+            await pushTag(repository, targetRemote, tagName, {
+              onHookFailure: this.onHookFailure(() => (aborted = true)),
+            }).catch(error => (aborted ? undefined : Promise.reject(error)))
+            if (!aborted) {
+              gitStore.removeTagToPush(tagName)
+            }
+          })
+        } finally {
+          this.updatePushPullFetchProgress(repository, null)
+        }
+      })
+    )
   }
 
   private getBranchToPush(

@@ -10,7 +10,7 @@ import {
 import { AuthenticationErrors } from './authentication'
 import { IRemote } from '../../models/remote'
 import { Progress } from '../../models/progress'
-import { join, resolve } from 'path'
+import { isAbsolute, join, normalize, resolve, sep } from 'path'
 import { readFile } from 'fs/promises'
 
 /**
@@ -125,7 +125,8 @@ export async function updateSubmodulesAfterOperation<T extends Progress>(
 }
 
 export async function listSubmodules(
-  repository: Repository
+  repository: Repository,
+  options?: { readonly failOnError?: boolean; readonly recursive?: boolean }
 ): Promise<ReadonlyArray<SubmoduleEntry>> {
   const [submodulesFile, submodulesDir] = await Promise.all([
     pathExists(join(repository.path, '.gitmodules')),
@@ -152,14 +153,16 @@ export async function listSubmodules(
     }
   }
 
-  // We don't recurse when listing submodules here because we don't have a good
-  // story about managing these currently. So for now we're only listing
-  // changes to the top-level submodules to be consistent with `git status`
   const { stdout, exitCode } = await git(
-    ['submodule', 'status', '--'],
+    [
+      'submodule',
+      'status',
+      ...(options?.recursive === false ? [] : ['--recursive']),
+      '--',
+    ],
     repository.path,
     'listSubmodules',
-    { successExitCodes: new Set([0, 128]) }
+    { successExitCodes: new Set(options?.failOnError ? [0] : [0, 128]) }
   )
 
   if (exitCode === 128) {
@@ -187,13 +190,81 @@ export async function listSubmodules(
   // about it if you want to learn more:
   //
   // https://git-scm.com/docs/git-describe
-  const statusRe = /^.([^ ]+) (.+) \((.+?)\)$/gm
+  const statusRe = /^([-+U ])([^ ]+) (.+)$/gm
 
-  for (const [, sha, path, describe] of stdout.matchAll(statusRe)) {
-    submodules.push(new SubmoduleEntry(sha, path, describe))
+  for (const [, status, sha, entry] of stdout.matchAll(statusRe)) {
+    const description = entry.match(/^(.*) \((.*?)\)$/)
+    const path = description?.[1] ?? entry
+    const describe = description?.[2] ?? ''
+    submodules.push(
+      new SubmoduleEntry(
+        sha,
+        path,
+        describe,
+        status as SubmoduleEntry['status']
+      )
+    )
   }
 
   return submodules
+}
+
+export async function addSubmodule(
+  repository: Repository,
+  url: string,
+  submodulePath: string
+): Promise<void> {
+  const normalizedPath = normalize(submodulePath)
+  const pathSegments = submodulePath.split(/[\\/]+/)
+  if (
+    url.trim().length === 0 ||
+    submodulePath.trim().length === 0 ||
+    isAbsolute(submodulePath) ||
+    normalizedPath === '.' ||
+    pathSegments.some(segment => segment === '..' || segment === '.')
+  ) {
+    throw new Error('Enter a URL and a relative submodule path.')
+  }
+
+  await git(
+    ['submodule', 'add', '--', url.trim(), normalizedPath.split(sep).join('/')],
+    repository.path,
+    'addSubmodule'
+  )
+}
+
+export async function removeSubmodule(
+  repository: Repository,
+  submodulePath: string
+): Promise<void> {
+  const normalizedPath = normalize(submodulePath)
+  if (
+    submodulePath.trim().length === 0 ||
+    isAbsolute(submodulePath) ||
+    normalizedPath === '.' ||
+    submodulePath.split(/[\\/]+/).some(segment => segment === '..')
+  ) {
+    throw new Error('The submodule path must be a relative path.')
+  }
+
+  const { stdout } = await git(
+    ['status', '--porcelain', '--', normalizedPath],
+    repository.path,
+    'checkSubmoduleStatus'
+  )
+  if (stdout.trim().length > 0) {
+    throw new Error(
+      `The submodule at '${normalizedPath}' has local changes. Commit or stash them before removing it.`
+    )
+  }
+
+  const gitPath = normalizedPath.split(sep).join('/')
+  await git(
+    ['submodule', 'deinit', '--', gitPath],
+    repository.path,
+    'deinitSubmodule'
+  )
+  await git(['rm', '--', gitPath], repository.path, 'removeSubmodule')
 }
 
 export async function resetSubmodulePaths(

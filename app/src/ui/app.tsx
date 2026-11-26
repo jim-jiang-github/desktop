@@ -44,6 +44,8 @@ import { CloningRepository } from '../models/cloning-repository'
 import { TitleBar, ZoomInfo, FullScreenInfo } from './window'
 
 import { RepositoriesList } from './repositories-list'
+import { ISubmoduleCacheEntry } from './repositories-list/repositories-list'
+import { SubmoduleEntry } from '../models/submodule'
 import { RepositoryView } from './repository'
 import { RenameBranch } from './rename-branch'
 import { CustomCommandDialog } from './custom-command/custom-command-dialog'
@@ -140,6 +142,7 @@ import {
 } from '../models/github-repository'
 import { CreateTag } from './create-tag'
 import { DeleteTag } from './delete-tag'
+import { SubmoduleDialog } from './repositories-list/submodule-dialog'
 import { ChooseForkSettings } from './choose-fork-settings'
 import { DiscardSelection } from './discard-changes/discard-selection-dialog'
 import { LocalChangesOverwrittenDialog } from './local-changes-overwritten/local-changes-overwritten-dialog'
@@ -280,6 +283,7 @@ export const bannerTransitionTimeout = { enter: 500, exit: 400 }
 const ReadyDelay = 100
 export class App extends React.Component<IAppProps, IAppState> {
   private loading = true
+  private readonly submoduleCache = new Map<number, ISubmoduleCacheEntry>()
 
   /**
    * Used on non-macOS platforms to support the Alt key behavior for
@@ -2387,6 +2391,15 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.ManageSubmodules:
+        return (
+          <SubmoduleDialog
+            repository={popup.repository}
+            dispatcher={this.props.dispatcher}
+            onDismissed={onPopupDismissedFn}
+            onSubmodulesLoaded={this.onSubmodulesLoaded}
+          />
+        )
       case PopupType.ChooseForkSettings: {
         return (
           <ChooseForkSettings
@@ -3410,6 +3423,16 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
+  private onSubmodulesLoaded = (
+    repository: Repository,
+    submodules: ReadonlyArray<SubmoduleEntry>
+  ) => {
+    this.submoduleCache.set(repository.id, {
+      path: repository.path,
+      entries: submodules.map(submodule => submodule.path),
+    })
+  }
+
   private renderRepositoryList = (): JSX.Element => {
     const selectedRepository = this.state.selectedState
       ? this.state.selectedState.repository
@@ -3440,6 +3463,12 @@ export class App extends React.Component<IAppProps, IAppState> {
         externalEditorLabel={this.externalEditorLabel}
         shellLabel={useCustomShell ? undefined : selectedShell}
         dispatcher={this.props.dispatcher}
+        submoduleCache={this.submoduleCache}
+        managedSubmoduleRepository={
+          this.state.currentPopup?.type === PopupType.ManageSubmodules
+            ? this.state.currentPopup.repository
+            : null
+        }
       />
     )
   }

@@ -33,6 +33,7 @@ interface IRepositoryListItemProps {
 
   /** Number of uncommitted changes */
   readonly changedFilesCount: number
+  readonly submodules?: ReadonlyArray<string>
 }
 
 /** A repository item. */
@@ -87,6 +88,23 @@ export class RepositoryListItem extends React.Component<
           />
         </div>
 
+        {this.props.submodules !== undefined &&
+          this.props.submodules.length > 0 && (
+            <TooltippedContent
+              className="submodule-indicator"
+              tooltip={
+                <div>
+                  <strong>Submodules</strong>
+                  {this.props.submodules.map(path => (
+                    <div key={path}>{path}</div>
+                  ))}
+                </div>
+              }
+            >
+              <Octicon symbol={octicons.fileSubmodule} />
+            </TooltippedContent>
+          )}
+
         {repository instanceof Repository &&
           renderRepoIndicators({
             aheadBehind: this.props.aheadBehind,
@@ -130,6 +148,7 @@ export class RepositoryListItem extends React.Component<
         nextProps.customCommandTask !== this.props.customCommandTask ||
         nextProps.changedFilesCount !== this.props.changedFilesCount ||
         nextProps.aheadBehind !== this.props.aheadBehind ||
+        nextProps.submodules !== this.props.submodules ||
         nextProps.matches !== this.props.matches
       )
     } else {

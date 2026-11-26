@@ -16,6 +16,105 @@ type CommitListTestInstance = {
 }
 
 describe('CommitList', () => {
+  it('pushes the selected commit tag, including tags not created in Desktop', () => {
+    const identity = new CommitIdentity(
+      'Author',
+      'author@example.com',
+      new Date()
+    )
+    const commit = new Commit(
+      'target-sha',
+      'target',
+      'Tagged commit',
+      '',
+      identity,
+      identity,
+      [],
+      [],
+      ['external-tag']
+    )
+    let pushed: { tag: string; sha: string } | undefined
+    const list = new CommitList({
+      gitHubRepository: null,
+      commitSHAs: [commit.sha],
+      commitLookup: new Map([[commit.sha, commit]]),
+      selectedSHAs: [commit.sha],
+      localCommitSHAs: [],
+      tagsToPush: [],
+      emoji: new Map(),
+      isLocalRepository: false,
+      accounts: [],
+      preferAbsoluteDates: true,
+      disableReordering: false,
+      isMultiCommitOperationInProgress: false,
+      onPushTag: (tag, sha) => {
+        pushed = { tag, sha }
+      },
+    } as React.ComponentProps<typeof CommitList>) as unknown as CommitListTestInstance
+
+    const item = list
+      .getContextMenuForSingleCommit(0, commit)
+      .find(menuItem => menuItem.label === 'Push tag external-tag')
+    assert.equal(item?.enabled, true)
+    item?.action?.()
+    assert.deepEqual(pushed, { tag: 'external-tag', sha: commit.sha })
+
+    const disabledList = new CommitList({
+      ...list.props,
+      onPushTag: undefined,
+    }) as unknown as CommitListTestInstance
+    const disabledItem = disabledList
+      .getContextMenuForSingleCommit(0, commit)
+      .find(menuItem => menuItem.label === 'Push tag external-tag')
+    assert.equal(disabledItem?.enabled, false)
+  })
+
+  it('offers each tag separately when a commit has multiple tags', () => {
+    const identity = new CommitIdentity(
+      'Author',
+      'author@example.com',
+      new Date()
+    )
+    const commit = new Commit(
+      'target-sha',
+      'target',
+      'Tagged commit',
+      '',
+      identity,
+      identity,
+      [],
+      [],
+      ['first', 'second']
+    )
+    let pushed: string | undefined
+    const list = new CommitList({
+      gitHubRepository: null,
+      commitSHAs: [commit.sha],
+      commitLookup: new Map([[commit.sha, commit]]),
+      selectedSHAs: [commit.sha],
+      localCommitSHAs: [],
+      emoji: new Map(),
+      isLocalRepository: false,
+      accounts: [],
+      preferAbsoluteDates: true,
+      disableReordering: false,
+      isMultiCommitOperationInProgress: false,
+      onPushTag: tag => {
+        pushed = tag
+      },
+    } as React.ComponentProps<typeof CommitList>) as unknown as CommitListTestInstance
+
+    const item = list
+      .getContextMenuForSingleCommit(0, commit)
+      .find(menuItem => menuItem.label === 'Push tag…')
+    assert.deepEqual(
+      item?.submenu?.map(entry => entry.label),
+      ['Push tag first', 'Push tag second']
+    )
+    item?.submenu?.[1].action?.()
+    assert.equal(pushed, 'second')
+  })
+
   it('allows soft resetting to a previous published commit', () => {
     const commit = new Commit(
       'target-sha',

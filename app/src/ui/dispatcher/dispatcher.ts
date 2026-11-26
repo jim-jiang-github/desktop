@@ -90,6 +90,7 @@ import {
   isRepositoryWithForkedGitHubRepository,
   getNonForkGitHubRepository,
 } from '../../models/repository'
+import { SubmoduleEntry } from '../../models/submodule'
 import { RetryAction, RetryActionType } from '../../models/retry-actions'
 import {
   CommittedFileChange,
@@ -412,6 +413,27 @@ export class Dispatcher {
    */
   public refreshRepository(repository: Repository): Promise<void> {
     return this.appStore._refreshOrRecoverRepository(repository)
+  }
+
+  public listSubmodules(
+    repository: Repository
+  ): Promise<ReadonlyArray<SubmoduleEntry>> {
+    return this.appStore._listSubmodules(repository)
+  }
+
+  public addSubmodule(
+    repository: Repository,
+    url: string,
+    submodulePath: string
+  ): Promise<void> {
+    return this.appStore._addSubmodule(repository, url, submodulePath)
+  }
+
+  public removeSubmodule(
+    repository: Repository,
+    submodulePath: string
+  ): Promise<void> {
+    return this.appStore._removeSubmodule(repository, submodulePath)
   }
 
   /**
@@ -764,6 +786,15 @@ export class Dispatcher {
   /** Push the current branch. */
   public push(repository: Repository): Promise<void> {
     return this.appStore._push(repository)
+  }
+
+  /** Push a tag without pushing the current branch. */
+  public pushTag(
+    repository: Repository,
+    tagName: string,
+    commitSha: string
+  ): Promise<void> {
+    return this.appStore._pushTag(repository, tagName, commitSha)
   }
 
   private pushWithOptions(repository: Repository, options?: PushOptions) {

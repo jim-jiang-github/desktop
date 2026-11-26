@@ -342,6 +342,9 @@ export class CompareSidebar extends React.Component<
         onCreateBranch={this.onCreateBranch}
         onCheckoutCommit={this.onCheckoutCommit}
         onCreateTag={this.onCreateTag}
+        onPushTag={
+          this.props.currentBranch === null ? undefined : this.onPushTag
+        }
         onDeleteTag={this.onDeleteTag}
         onCherryPick={this.onCherryPick}
         onDropCommitInsertion={this.onDropCommitInsertion}
@@ -906,6 +909,10 @@ export class CompareSidebar extends React.Component<
 
   private onDeleteTag = (tagName: string) => {
     this.props.dispatcher.showDeleteTagDialog(this.props.repository, tagName)
+  }
+
+  private onPushTag = (tagName: string, commitSha: string) => {
+    this.props.dispatcher.pushTag(this.props.repository, tagName, commitSha)
   }
 
   private onCherryPick = (commits: ReadonlyArray<CommitOneLine>) => {

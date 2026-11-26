@@ -24,6 +24,35 @@ export type PushOptions = {
   readonly atomic?: boolean
 } & HookCallbackOptions
 
+/** Push a single tag without updating a branch or other tags. */
+export async function pushTag(
+  repository: Repository,
+  remote: IRemote,
+  tagName: string,
+  options?: HookCallbackOptions
+): Promise<void> {
+  const ref = `refs/tags/${tagName}`
+  await git(
+    [
+      'push',
+      '--no-follow-tags',
+      '--recurse-submodules=no',
+      '--',
+      remote.name,
+      `${ref}:${ref}`,
+    ],
+    repository.path,
+    'pushTag',
+    {
+      env: await envForRemoteOperation(remote.url),
+      interceptHooks: ['pre-push'],
+      onHookProgress: options?.onHookProgress,
+      onHookFailure: options?.onHookFailure,
+      onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
+    }
+  )
+}
+
 /**
  * Push from the remote to the branch, optionally setting the upstream.
  *

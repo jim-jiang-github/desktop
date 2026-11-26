@@ -20,6 +20,7 @@ interface IRepositoryListItemContextMenuConfig {
   onRemoveRepository: (repository: Repositoryish) => void
   onChangeRepositoryAlias: (repository: Repository) => void
   onRemoveRepositoryAlias: (repository: Repository) => void
+  onManageSubmodules?: (repository: Repository) => void
   onCreateWorktree?: (repository: Repository) => void
   onShowWorktrees?: (repository: Repository) => void
 }
@@ -41,6 +42,15 @@ export const generateRepositoryListContextMenu = (
   const items: ReadonlyArray<IMenuItem> = [
     ...buildAliasMenuItems(config),
     ...buildWorktreeMenuItems(config),
+    ...(repository instanceof Repository && config.onManageSubmodules
+      ? [
+          {
+            label: __DARWIN__ ? 'Manage Submodules…' : 'Manage submodules…',
+            action: () => config.onManageSubmodules?.(repository),
+            enabled: !missing,
+          },
+        ]
+      : []),
     {
       label: __DARWIN__ ? 'Copy Repo Name' : 'Copy repo name',
       action: () => writeClipboardText(repository.name),

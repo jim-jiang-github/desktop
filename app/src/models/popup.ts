@@ -80,6 +80,7 @@ export enum PopupType {
   CreateFork = 'CreateFork',
   CreateTag = 'CreateTag',
   DeleteTag = 'DeleteTag',
+  ManageSubmodules = 'ManageSubmodules',
   LocalChangesOverwritten = 'LocalChangesOverwritten',
   ChooseForkSettings = 'ChooseForkSettings',
   ConfirmDiscardSelection = 'ConfirmDiscardSelection',
@@ -355,6 +356,7 @@ export type PopupDetail =
       repository: Repository
       tagName: string
     }
+  | { type: PopupType.ManageSubmodules; repository: Repository }
   | {
       type: PopupType.ChooseForkSettings
       repository: RepositoryWithForkedGitHubRepository

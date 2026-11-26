@@ -647,7 +647,7 @@ export class GitStore extends BaseStore {
     this.emitUpdate()
   }
 
-  private removeTagToPush(tagToDelete: string) {
+  public removeTagToPush(tagToDelete: string) {
     this._tagsToPush = this._tagsToPush.filter(
       tagName => tagName !== tagToDelete
     )

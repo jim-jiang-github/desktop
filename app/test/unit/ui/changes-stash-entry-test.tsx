@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, before, describe, it, mock } from 'node:test'
 import * as React from 'react'
-import { render, screen, fireEvent } from '../../helpers/ui/render'
+import * as Path from 'path'
+import { render, screen, fireEvent, waitFor } from '../../helpers/ui/render'
 import { createState } from '../../helpers/changes-state-helper'
 import { Repository } from '../../../src/models/repository'
 import {
@@ -9,9 +10,51 @@ import {
   StashedChangesLoadStates,
 } from '../../../src/models/stash-entry'
 import type { Dispatcher } from '../../../src/ui/dispatcher'
+import {
+  AppFileStatusKind,
+  WorkingDirectoryFileChange,
+  WorkingDirectoryStatus,
+} from '../../../src/models/status'
+import { DiffSelection, DiffSelectionType } from '../../../src/models/diff'
+import type { IChangesListItem } from '../../../src/ui/changes/filter-changes-list'
+import type { IFilterListGroup } from '../../../src/ui/lib/filter-list'
+import type { ClickSource } from '../../../src/ui/lib/list'
 
 mock.module('../../../src/ui/changes/commit-message-avatar.tsx', {
   namedExports: { CommitMessageAvatar: () => null },
+})
+mock.module('../../../src/ui/lib/augmented-filter-list.tsx', {
+  namedExports: {
+    AugmentedSectionFilterList: React.forwardRef(
+      (
+        props: {
+          groups: ReadonlyArray<IFilterListGroup<IChangesListItem>>
+          onItemDoubleClick: (
+            item: IChangesListItem,
+            source: ClickSource
+          ) => void
+        },
+        _ref
+      ) => (
+        <div>
+          {props.groups.flatMap(group =>
+            group.items.map(item => (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onDoubleClick={event =>
+                  props.onItemDoubleClick(item, { kind: 'mouseclick', event })
+                }
+              >
+                {item.change.path}
+              </div>
+            ))
+          )}
+        </div>
+      )
+    ),
+  },
 })
 let FilterChangesList: typeof import('../../../src/ui/changes/filter-changes-list').FilterChangesList
 
@@ -88,6 +131,68 @@ describe('Changes sidebar stash entry', () => {
       configurable: true,
     })
     Object.assign(window, { ResizeObserver: observer })
+  })
+
+  it('opens a changed submodule as a repository on double-click', async () => {
+    const openOrAddRepository = mock.fn(async () => null)
+    const openInEditor = mock.fn()
+    const postError = mock.fn()
+    const dispatcher = {
+      openOrAddRepository,
+      postError,
+      setCommitMessage: () => {},
+    } as unknown as Dispatcher
+    const submodule = new WorkingDirectoryFileChange(
+      'submodules/Sunshine',
+      {
+        kind: AppFileStatusKind.Modified,
+        submoduleStatus: {
+          commitChanged: false,
+          modifiedChanges: true,
+          untrackedChanges: false,
+        },
+      },
+      DiffSelection.fromInitialSelection(DiffSelectionType.All)
+    )
+    const file = new WorkingDirectoryFileChange(
+      'readme.md',
+      { kind: AppFileStatusKind.Modified },
+      DiffSelection.fromInitialSelection(DiffSelectionType.All)
+    )
+    const removed = new WorkingDirectoryFileChange(
+      'submodules/removed',
+      {
+        kind: AppFileStatusKind.Deleted,
+        submoduleStatus: {
+          commitChanged: false,
+          modifiedChanges: false,
+          untrackedChanges: false,
+        },
+      },
+      DiffSelection.fromInitialSelection(DiffSelectionType.All)
+    )
+    const props = {
+      ...createProps(dispatcher),
+      workingDirectory: WorkingDirectoryStatus.fromFiles([
+        submodule,
+        file,
+        removed,
+      ]),
+      onOpenItemInExternalEditor: openInEditor,
+    }
+    render(<FilterChangesList {...props} />)
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: submodule.path }))
+    await waitFor(() => assert.equal(openOrAddRepository.mock.callCount(), 1))
+    assert.deepEqual(openOrAddRepository.mock.calls[0].arguments, [
+      Path.join(props.repository.path, submodule.path),
+    ])
+    assert.equal(openInEditor.mock.callCount(), 0)
+    fireEvent.doubleClick(screen.getByRole('button', { name: file.path }))
+    assert.deepEqual(openInEditor.mock.calls[0].arguments, [file.path])
+    fireEvent.doubleClick(screen.getByRole('button', { name: removed.path }))
+    assert.match(postError.mock.calls[0].arguments[0].message, /deleted/)
+    assert.equal(openOrAddRepository.mock.callCount(), 1)
   })
 
   for (const releaseChannel of ['custom', 'production']) {

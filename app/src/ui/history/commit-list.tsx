@@ -111,6 +111,9 @@ interface ICommitListProps {
   /** Callback to fire to open the dialog to create a new tag on the given commit */
   readonly onCreateTag?: (targetCommitSha: string) => void
 
+  /** Push a tag attached to the selected commit. */
+  readonly onPushTag?: (tagName: string, commitSha: string) => void
+
   /** Callback to fire to delete an unpushed tag */
   readonly onDeleteTag?: (tagName: string) => void
 
@@ -879,6 +882,24 @@ export class CommitList extends React.Component<
         enabled: this.props.onCreateTag !== undefined,
       }
     )
+
+    if (commit.tags.length > 0) {
+      const onPushTag = this.props.onPushTag
+      const makePushTagItem = (tagName: string): IMenuItem => ({
+        label: `Push tag ${tagName}`,
+        enabled: onPushTag !== undefined,
+        action: () => onPushTag?.(tagName, commit.sha),
+      })
+      items.push(
+        commit.tags.length === 1
+          ? makePushTagItem(commit.tags[0])
+          : {
+              label: 'Push tag…',
+              enabled: onPushTag !== undefined,
+              submenu: commit.tags.map(makePushTagItem),
+            }
+      )
+    }
 
     const deleteTagsMenuItem = this.getDeleteTagsMenuItem(commit)
 
