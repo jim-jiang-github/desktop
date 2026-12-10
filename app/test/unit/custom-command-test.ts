@@ -17,6 +17,8 @@ import {
   saveCustomCommands,
   serializeCustomCommands,
   importCustomCommandsFromJSON,
+  getCustomCommandParameterValues,
+  saveCustomCommandParameterValues,
 } from '../../src/lib/custom-command'
 
 describe('custom commands', () => {
@@ -37,6 +39,160 @@ describe('custom commands', () => {
       removeItem: (key: string) => values.delete(key),
     }
   }
+
+  it('retains the last successful parameter values without changing configured defaults', async () => {
+    const storage = createStorage()
+    const command = {
+      ...commands[0],
+      parameters: [{ name: 'Configuration', value: 'Release' }],
+    }
+    const entered = [{ name: 'Configuration', value: 'Debug & "test"' }]
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'repo', 'repository', command),
+      command.parameters
+    )
+    saveCustomCommandParameterValues(
+      storage,
+      'repo',
+      'repository',
+      command,
+      entered,
+      { kind: 'exited', exitCode: 0 }
+    )
+    saveCustomCommandParameterValues(
+      storage,
+      'repo',
+      'repository',
+      command,
+      [{ name: 'Configuration', value: 'failed' }],
+      { kind: 'exited', exitCode: 1 }
+    )
+    saveCustomCommandParameterValues(
+      storage,
+      'repo',
+      'repository',
+      command,
+      [{ name: 'Configuration', value: 'cancelled' }],
+      { kind: 'cancelled' }
+    )
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'repo', 'repository', command),
+      entered
+    )
+    const updated = [{ name: 'Configuration', value: 'Production' }]
+    saveCustomCommandParameterValues(
+      storage,
+      'repo',
+      'repository',
+      command,
+      updated,
+      { kind: 'exited', exitCode: 0 }
+    )
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'repo', 'repository', command),
+      updated
+    )
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'other', 'repository', command),
+      command.parameters
+    )
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'repo', 'global', command),
+      command.parameters
+    )
+    const renamed = {
+      ...command,
+      parameters: [{ name: 'NewParameter', value: 'default' }],
+    }
+    assert.deepEqual(
+      getCustomCommandParameterValues(storage, 'repo', 'repository', renamed),
+      renamed.parameters
+    )
+  })
+
+  it('roundtrips parameters through storage and exports, and rejects invalid names', async () => {
+    const storage = createStorage()
+    const command = {
+      ...commands[0],
+      parameters: [{ name: 'Configuration', value: 'Release' }],
+    }
+    saveCustomCommands(storage, 'repo', [command])
+    assert.deepEqual(getCustomCommands(storage, 'repo'), [command])
+    assert.deepEqual(
+      importCustomCommandsFromJSON(serializeCustomCommands([command]), [])[0]
+        .parameters,
+      command.parameters
+    )
+    for (const parameters of [
+      [{ name: 'bad-name', value: '' }],
+      [
+        { name: 'name', value: '' },
+        { name: 'NAME', value: '' },
+      ],
+      [{ name: '__githubDesktopParameters', value: '' }],
+    ]) {
+      assert.notEqual(
+        getCustomCommandsValidationError([{ ...command, parameters }]),
+        null
+      )
+    }
+  })
+
+  it('passes parameter values as data to PowerShell without executing their contents', async t => {
+    if (!__WIN32__) {
+      return
+    }
+    const cwd = await createTempDirectory(t)
+    const value = `hello ' 世界 \"; Write-Output INJECTED; #`
+    const chunks: Buffer[] = []
+    const run = startCustomCommand(
+      cwd,
+      'Write-Output $Configuration',
+      chunk => chunks.push(chunk),
+      undefined,
+      [{ name: 'Configuration', value }]
+    )
+    t.after(() => run.stop())
+    assert.deepEqual(await run.result, { kind: 'exited', exitCode: 0 })
+    assert.equal(Buffer.concat(chunks).toString('utf8').trim(), value)
+  })
+
+  it('passes parameter values to long scripts and rejects built-in variable names', async t => {
+    if (!__WIN32__) {
+      return
+    }
+    const cwd = await createTempDirectory(t)
+    const chunks: Buffer[] = []
+    const run = startCustomCommand(
+      cwd,
+      `# ${'x'.repeat(4000)}\nWrite-Output $Configuration`,
+      chunk => chunks.push(chunk),
+      undefined,
+      [{ name: 'Configuration', value: 'Debug' }]
+    )
+    t.after(() => run.stop())
+    assert.deepEqual(await run.result, { kind: 'exited', exitCode: 0 })
+    assert.equal(Buffer.concat(chunks).toString('utf8').trim(), 'Debug')
+
+    const errors: Buffer[] = []
+    const conflict = startCustomCommand(
+      cwd,
+      'Write-Output "should not run"',
+      chunk => errors.push(chunk),
+      undefined,
+      [{ name: 'HOME', value: 'value' }]
+    )
+    t.after(() => conflict.stop())
+    const result = await conflict.result
+    assert.equal(result.kind, 'exited')
+    if (result.kind === 'exited') {
+      assert.notEqual(result.exitCode, 0)
+    }
+    assert.match(
+      Buffer.concat(errors).toString('utf8'),
+      /conflicts with a PowerShell variable/
+    )
+  })
 
   it('roundtrips script text without exporting local identities or history', async () => {
     const original = [

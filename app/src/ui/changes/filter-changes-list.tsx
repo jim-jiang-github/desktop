@@ -1139,9 +1139,8 @@ export class FilterChangesList extends React.Component<
         )
         return
       }
-      const path = Path.join(this.props.repository.path, item.change.path)
       void this.props.dispatcher
-        .openOrAddRepository(path)
+        .openSubmoduleRepository(this.props.repository, item.change.path)
         .catch(error => this.props.dispatcher.postError(error))
       return
     }

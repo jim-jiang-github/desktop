@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
-import * as Path from 'path'
 import { ipcRenderer } from 'electron'
 import { Repository } from '../../../src/models/repository'
 import { SubmoduleEntry } from '../../../src/models/submodule'
+import { SubmoduleDialogInitialMode } from '../../../src/models/popup'
 import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { DialogStackContext } from '../../../src/ui/dialog/dialog'
 import { SubmoduleDialog } from '../../../src/ui/repositories-list/submodule-dialog'
@@ -51,7 +51,8 @@ function renderDialog(
   onSubmodulesLoaded: (
     repository: Repository,
     submodules: ReadonlyArray<SubmoduleEntry>
-  ) => void = () => {}
+  ) => void = () => {},
+  initialMode?: SubmoduleDialogInitialMode
 ) {
   const onDismissed = mock.fn()
   render(
@@ -60,6 +61,7 @@ function renderDialog(
         repository={repository}
         dispatcher={dispatcher}
         onDismissed={onDismissed}
+        initialMode={initialMode}
         onSubmodulesLoaded={onSubmodulesLoaded}
       />
     </DialogStackContext.Provider>
@@ -99,10 +101,10 @@ describe('submodule management', () => {
       new SubmoduleEntry('root', 'vendor/library', ''),
       new SubmoduleEntry('empty', 'vendor/not-initialized', '', '-'),
     ])
-    const openOrAddRepository = mock.fn(async () => {})
+    const openSubmoduleRepository = mock.fn(async () => null)
     const dispatcher = {
       listSubmodules,
-      openOrAddRepository,
+      openSubmoduleRepository,
     } as unknown as Dispatcher
     const dismissed = renderDialog(dispatcher)
 
@@ -121,9 +123,12 @@ describe('submodule management', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Open submodule vendor/library' })
     )
-    await waitFor(() => assert.equal(openOrAddRepository.mock.callCount(), 1))
-    assert.deepEqual(openOrAddRepository.mock.calls[0].arguments, [
-      Path.join(repository.path, 'vendor/library'),
+    await waitFor(() =>
+      assert.equal(openSubmoduleRepository.mock.callCount(), 1)
+    )
+    assert.deepEqual(openSubmoduleRepository.mock.calls[0].arguments, [
+      repository,
+      'vendor/library',
     ])
     assert.equal(dismissed.mock.callCount(), 1)
   })
@@ -223,5 +228,87 @@ describe('submodule management', () => {
     await screen.findByText(/clone failed/)
     assert.ok(screen.getByLabelText('Repository URL'))
     assert.equal(listSubmodules.mock.callCount(), 1)
+  })
+
+  it('opens the add form directly', async () => {
+    const listSubmodules = mock.fn(
+      async () => [] as ReadonlyArray<SubmoduleEntry>
+    )
+    renderDialog({ listSubmodules } as unknown as Dispatcher, undefined, {
+      kind: 'add',
+    })
+
+    assert.ok(await screen.findByLabelText('Repository URL'))
+    assert.ok(screen.getByLabelText('Path'))
+  })
+
+  it('dismisses the directly opened add form without showing management', async () => {
+    const listSubmodules = mock.fn(
+      async () => [] as ReadonlyArray<SubmoduleEntry>
+    )
+    const dismissed = renderDialog(
+      { listSubmodules } as unknown as Dispatcher,
+      undefined,
+      { kind: 'add' }
+    )
+
+    await screen.findByLabelText('Repository URL')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    assert.equal(dismissed.mock.callCount(), 1)
+    assert.equal(screen.queryByText('Manage submodules'), null)
+  })
+
+  it('dismisses directly opened removal with the dialog close control', async () => {
+    const listSubmodules = mock.fn(async () => [
+      new SubmoduleEntry('root', 'vendor/library', ''),
+    ])
+    const dismissed = renderDialog(
+      { listSubmodules } as unknown as Dispatcher,
+      undefined,
+      { kind: 'remove', path: 'vendor/library' }
+    )
+
+    await screen.findByText('vendor/library')
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      assert.equal(dismissed.mock.callCount(), 1)
+    })
+    assert.equal(screen.queryByText('Manage submodules'), null)
+  })
+
+  it('returns to management when the add form was opened from management', async () => {
+    const listSubmodules = mock.fn(
+      async () => [] as ReadonlyArray<SubmoduleEntry>
+    )
+    const dismissed = renderDialog({ listSubmodules } as unknown as Dispatcher)
+
+    await screen.findByText('This repository has no submodules.')
+    fireEvent.click(screen.getByRole('button', { name: 'Add submodule' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    assert.equal(dismissed.mock.callCount(), 0)
+    assert.ok(screen.getByText('Manage submodules'))
+  })
+
+  it('opens the remove confirmation directly', async () => {
+    const listSubmodules = mock.fn(async () => [
+      new SubmoduleEntry('root', 'vendor/library', ''),
+    ])
+    const removeSubmodule = mock.fn(async () => {})
+    renderDialog(
+      { listSubmodules, removeSubmodule } as unknown as Dispatcher,
+      undefined,
+      { kind: 'remove', path: 'vendor/library' }
+    )
+
+    await screen.findByText('vendor/library')
+    assert.ok(screen.getByText(/stage the submodule removal/))
+    const removeButton = screen.getByRole('button', { name: 'Remove' })
+    assert.equal(removeButton.hasAttribute('disabled'), false)
+    fireEvent.click(removeButton)
+    await waitFor(() => assert.equal(removeSubmodule.mock.callCount(), 1))
+    assert.deepEqual(removeSubmodule.mock.calls[0].arguments, [
+      repository,
+      'vendor/library',
+    ])
   })
 })

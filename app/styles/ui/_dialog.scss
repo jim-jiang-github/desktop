@@ -576,6 +576,49 @@ dialog {
     }
   }
 
+  &#custom-command,
+  &#custom-command-parameters {
+    .dialog-content {
+      max-height: calc(100vh - 150px);
+      overflow-y: auto;
+    }
+  }
+
+  &#custom-command {
+    .command-parameter-headings,
+    .command-parameter-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 28px;
+      align-items: center;
+      gap: var(--spacing);
+    }
+
+    .command-parameter-headings {
+      margin-bottom: var(--spacing-half);
+    }
+
+    .command-parameter-row {
+      margin-bottom: var(--spacing);
+
+      &:hover,
+      &:focus-within {
+        .command-parameter-remove {
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+    }
+
+    .command-parameter-remove {
+      width: 28px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+
   &#create-branch {
     width: 400px;
     .link-button-component {

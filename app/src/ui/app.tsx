@@ -50,6 +50,7 @@ import { RepositoryView } from './repository'
 import { RenameBranch } from './rename-branch'
 import { CustomCommandDialog } from './custom-command/custom-command-dialog'
 import { CustomCommandRunDialog } from './custom-command/custom-command-run-dialog'
+import { CustomCommandParametersDialog } from './custom-command/custom-command-parameters-dialog'
 import { CommandProgressBackground } from './custom-command/command-progress-background'
 import {
   commandBelongsToRepository,
@@ -1669,6 +1670,18 @@ export class App extends React.Component<IAppProps, IAppState> {
     const onPopupDismissedFn = this.getOnPopupDismissedFn(popup.id)
 
     switch (popup.type) {
+      case PopupType.CustomCommandParameters:
+        return (
+          <CustomCommandParametersDialog
+            key={`custom-command-parameters-${popup.id}`}
+            command={popup.command}
+            repository={popup.repository}
+            scope={popup.scope}
+            dispatcher={this.props.dispatcher}
+            parameters={popup.parameters}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
       case PopupType.RunCustomCommand:
         return (
           <CustomCommandRunDialog
@@ -2397,6 +2410,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             repository={popup.repository}
             dispatcher={this.props.dispatcher}
             onDismissed={onPopupDismissedFn}
+            initialMode={popup.initialMode}
             onSubmodulesLoaded={this.onSubmodulesLoaded}
           />
         )
@@ -3431,6 +3445,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       path: repository.path,
       entries: submodules.map(submodule => submodule.path),
     })
+    this.repositoryViewRef.current?.updateSubmodules(repository, submodules)
   }
 
   private renderRepositoryList = (): JSX.Element => {
@@ -4160,7 +4175,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           ref={this.repositoryViewRef}
           // When switching repositories we want to remount the RepositoryView
           // component to reset the scroll positions.
-          key={selectedState.repository.hash}
+          key={`${selectedState.repository.id}:${selectedState.repository.path}`}
           repository={selectedState.repository}
           state={selectedState.state}
           dispatcher={this.props.dispatcher}
@@ -4286,6 +4301,15 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private onSelectionChanged = (repository: Repository | CloningRepository) => {
+    const currentRepository = this.getRepository()
+    if (
+      repository instanceof Repository &&
+      currentRepository instanceof Repository &&
+      repository.id === currentRepository.id &&
+      repository.path === currentRepository.path
+    ) {
+      this.repositoryViewRef.current?.selectSubmodulesIfPresent()
+    }
     this.props.dispatcher.selectRepository(repository)
     this.props.dispatcher.closeFoldout(FoldoutType.Repository)
   }

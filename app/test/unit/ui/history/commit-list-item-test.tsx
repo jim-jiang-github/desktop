@@ -9,6 +9,73 @@ import { render, screen } from '../../../helpers/ui/render'
 import { buildCommitGraph } from '../../../../src/lib/commit-graph'
 
 describe('CommitListItem', () => {
+  it('shows tag push status and describes every tag on the commit', () => {
+    const identity = new CommitIdentity(
+      'Alice',
+      'alice@example.com',
+      new Date(0)
+    )
+    const commit = new Commit(
+      'sha',
+      'sha',
+      'Commit',
+      '',
+      identity,
+      identity,
+      [],
+      [],
+      ['v1', 'v2', 'v3', 'v4']
+    )
+    const view = render(
+      <CommitListItem
+        gitHubRepository={null}
+        commit={commit}
+        selectedCommits={[]}
+        emoji={new Map()}
+        showUnpushedIndicator={false}
+        accounts={[]}
+        tagPushStatuses={
+          new Map([
+            ['v1', 'pushed'],
+            ['v2', 'unpushed'],
+            ['v3', 'different'],
+          ])
+        }
+      />
+    )
+    const badge = view.container.querySelector('.tag-indicator')
+    assert.ok(
+      badge?.textContent?.includes(
+        'v1: Pushed to push remote; v2: Not on push remote; v3: Different from remote; v4: Push status unknown'
+      )
+    )
+    assert.ok(badge?.textContent?.includes('✓'))
+    assert.ok(badge?.textContent?.includes('+3'))
+
+    for (const [status, symbol] of [
+      ['unpushed', '↑'],
+      ['different', '≠'],
+      [undefined, '?'],
+    ] as const) {
+      view.rerender(
+        <CommitListItem
+          gitHubRepository={null}
+          commit={commit}
+          selectedCommits={[]}
+          emoji={new Map()}
+          showUnpushedIndicator={false}
+          accounts={[]}
+          tagPushStatuses={
+            status === undefined ? null : new Map([['v1', status]])
+          }
+        />
+      )
+      assert.ok(
+        view.container.querySelector('.tag-name')?.textContent?.includes(symbol)
+      )
+    }
+  })
+
   it('renders merge lanes and branch labels without hiding context commits', () => {
     const identity = new CommitIdentity(
       'Alice',

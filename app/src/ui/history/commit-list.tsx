@@ -159,6 +159,10 @@ interface ICommitListProps {
 
   /* Tags that haven't been pushed yet. This is used to show the unpushed indicator */
   readonly tagsToPush?: ReadonlyArray<string>
+  readonly tagPushStatuses?: ReadonlyMap<
+    string,
+    'pushed' | 'unpushed' | 'different'
+  > | null
 
   /** Whether or not commits in this list can be reordered. */
   readonly reorderingEnabled?: boolean
@@ -333,6 +337,7 @@ export class CommitList extends React.Component<
           unpushedTags.length
         )}
         commit={commit}
+        tagPushStatuses={this.props.tagPushStatuses}
         emoji={this.props.emoji}
         isDraggable={
           this.props.isMultiCommitOperationInProgress === false &&
@@ -661,6 +666,7 @@ export class CommitList extends React.Component<
             localCommitSHAs: this.props.localCommitSHAs,
             commitLookupHash: this.commitsHash(this.getVisibleCommits()),
             tagsToPush: this.props.tagsToPush,
+            tagPushStatuses: this.props.tagPushStatuses,
             shasToHighlight: this.props.shasToHighlight,
             preferAbsoluteDates: this.props.preferAbsoluteDates,
             showCommitGraph: this.props.showCommitGraph,

@@ -75,6 +75,62 @@ export async function getAllTags(
   return new Map(tagsArray)
 }
 
+/** Compare local tag objects with the configured push destination. */
+export async function getTagPushStatuses(
+  repository: Repository,
+  remoteName: string
+): Promise<ReadonlyMap<string, 'pushed' | 'unpushed' | 'different'>> {
+  const urls = await git(
+    ['remote', 'get-url', '--push', '--all', '--', remoteName],
+    repository.path,
+    'getTagPushURLs'
+  )
+  const pushURLs = urls.stdout.split('\n').filter(url => url.length > 0)
+  if (pushURLs.length !== 1) {
+    throw new Error('Tag status requires exactly one push destination.')
+  }
+  const remoteTags = await git(
+    ['ls-remote', '--tags', '--refs', '--', pushURLs[0]],
+    repository.path,
+    'getRemoteTags',
+    {
+      env: {
+        ...(await envForRemoteOperation(pushURLs[0])),
+        GIT_TERMINAL_PROMPT: '0',
+      },
+    }
+  )
+  const localTags = await git(
+    ['show-ref', '--tags'],
+    repository.path,
+    'getLocalTagObjects',
+    { successExitCodes: new Set([0, 1]) }
+  )
+  const remoteObjects = new Map(
+    remoteTags.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const [sha, ref] = line.split('\t')
+        return [ref, sha]
+      })
+  )
+  const statuses = new Map<string, 'pushed' | 'unpushed' | 'different'>()
+  for (const line of localTags.stdout.split('\n').filter(Boolean)) {
+    const [sha, ref] = line.split(' ')
+    const remoteSha = remoteObjects.get(ref)
+    statuses.set(
+      ref.slice('refs/tags/'.length),
+      remoteSha === undefined
+        ? 'unpushed'
+        : remoteSha === sha
+        ? 'pushed'
+        : 'different'
+    )
+  }
+  return statuses
+}
+
 /**
  * Fetches the tags that will get pushed to the remote repository (it does a network request).
  *

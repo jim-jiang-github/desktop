@@ -39,6 +39,8 @@ import { formatNumber } from '../../lib/format-number'
 import { Button } from '../lib/button'
 import { Octicon } from '../octicons'
 import { matchesCommitSearch } from '../../lib/git/log'
+import { getTagPushStatuses } from '../../lib/git/tag'
+import { IRemote } from '../../models/remote'
 
 interface ICompareSidebarProps {
   readonly repository: Repository
@@ -62,6 +64,9 @@ interface ICompareSidebarProps {
   readonly compareListScrollTop?: number
   readonly localTags: Map<string, string> | null
   readonly tagsToPush: ReadonlyArray<string> | null
+  readonly remote: IRemote | null
+  readonly isPushPullFetchInProgress: boolean
+  readonly lastFetched: Date | null
   readonly aheadBehindStore: AheadBehindStore
   readonly isMultiCommitOperationInProgress?: boolean
   readonly shasToHighlight: ReadonlyArray<string>
@@ -69,6 +74,10 @@ interface ICompareSidebarProps {
   readonly preferAbsoluteDates: boolean
 }
 interface ICompareSidebarState {
+  readonly tagPushStatuses: ReadonlyMap<
+    string,
+    'pushed' | 'unpushed' | 'different'
+  > | null
   /**
    * This branch should only be used when tracking interactions that the user is performing.
    *
@@ -94,11 +103,18 @@ export class CompareSidebar extends React.Component<
   private comparisonGraphRef = React.createRef<HTMLElement>()
   private loadingMoreCommitsPromise: Promise<void> | null = null
   private resultCount = 0
+  private tagStatusRequest = 0
+  private mounted = false
 
   public constructor(props: ICompareSidebarProps) {
     super(props)
 
-    this.state = { focusedBranch: null }
+    this.state = { focusedBranch: null, tagPushStatuses: null }
+  }
+
+  public componentDidMount() {
+    this.mounted = true
+    void this.refreshTagPushStatuses()
   }
 
   public componentWillReceiveProps(nextProps: ICompareSidebarProps) {
@@ -132,6 +148,21 @@ export class CompareSidebar extends React.Component<
   }
 
   public componentDidUpdate(prevProps: ICompareSidebarProps) {
+    if (
+      this.props.repository.path !== prevProps.repository.path ||
+      this.props.remote?.name !== prevProps.remote?.name ||
+      this.props.remote?.url !== prevProps.remote?.url ||
+      this.props.currentBranch?.upstreamRemoteName !==
+        prevProps.currentBranch?.upstreamRemoteName ||
+      this.props.lastFetched?.getTime() !== prevProps.lastFetched?.getTime() ||
+      (prevProps.isPushPullFetchInProgress &&
+        !this.props.isPushPullFetchInProgress) ||
+      JSON.stringify([...(this.props.localTags?.entries() ?? [])]) !==
+        JSON.stringify([...(prevProps.localTags?.entries() ?? [])])
+    ) {
+      void this.refreshTagPushStatuses()
+    }
+
     const { showBranchList } = this.props.compareState
 
     if (showBranchList === prevProps.compareState.showBranchList) {
@@ -164,6 +195,8 @@ export class CompareSidebar extends React.Component<
   }
 
   public componentWillUnmount() {
+    this.mounted = false
+    this.tagStatusRequest++
     this.textbox = null
 
     // by hiding the branch list here when the component is torn down
@@ -171,6 +204,24 @@ export class CompareSidebar extends React.Component<
     this.props.dispatcher.updateCompareForm(this.props.repository, {
       showBranchList: false,
     })
+  }
+
+  private async refreshTagPushStatuses() {
+    const request = ++this.tagStatusRequest
+    const { remote, currentBranch, repository, localTags } = this.props
+    this.setState({ tagPushStatuses: null })
+    if (remote === null || localTags === null || localTags.size === 0) {
+      return
+    }
+    const remoteName = currentBranch?.upstreamRemoteName || remote.name
+    try {
+      const statuses = await getTagPushStatuses(repository, remoteName)
+      if (this.mounted && request === this.tagStatusRequest) {
+        this.setState({ tagPushStatuses: statuses })
+      }
+    } catch (error) {
+      log.error('Could not determine tag push status', error)
+    }
   }
 
   public render() {
@@ -355,6 +406,7 @@ export class CompareSidebar extends React.Component<
         onCompareListScrolled={this.props.onCompareListScrolled}
         compareListScrollTop={this.props.compareListScrollTop}
         tagsToPush={this.props.tagsToPush ?? []}
+        tagPushStatuses={this.state.tagPushStatuses}
         onRenderCommitDragElement={this.onRenderCommitDragElement}
         onRemoveCommitDragElement={this.onRemoveCommitDragElement}
         disableReordering={

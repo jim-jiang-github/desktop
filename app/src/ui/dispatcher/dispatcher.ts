@@ -3,6 +3,7 @@ import { GitResetMode } from '../../lib/git/reset'
 import type {
   CustomCommandScope,
   ICustomCommand,
+  ICustomCommandParameter,
 } from '../../lib/custom-command'
 
 import {
@@ -416,9 +417,21 @@ export class Dispatcher {
   }
 
   public listSubmodules(
-    repository: Repository
+    repository: Repository,
+    onPathsLoaded?: (paths: ReadonlyArray<string>) => void
   ): Promise<ReadonlyArray<SubmoduleEntry>> {
-    return this.appStore._listSubmodules(repository)
+    return this.appStore._listSubmodules(repository, onPathsLoaded)
+  }
+
+  /** Open a submodule in the repository view without adding it to the repository list. */
+  public openSubmoduleRepository(
+    parentRepository: Repository,
+    submodulePath: string
+  ): Promise<Repository | null> {
+    return this.appStore._openSubmoduleRepository(
+      parentRepository,
+      submodulePath
+    )
   }
 
   public addSubmodule(
@@ -1726,9 +1739,10 @@ export class Dispatcher {
   public runCustomCommand(
     repository: Repository,
     id: string,
-    scope: CustomCommandScope
+    scope: CustomCommandScope,
+    parameters?: ReadonlyArray<ICustomCommandParameter>
   ): Promise<void> {
-    return this.appStore._runCustomCommand(repository, id, scope)
+    return this.appStore._runCustomCommand(repository, id, scope, parameters)
   }
 
   /** Restore the existing task without executing it again. */

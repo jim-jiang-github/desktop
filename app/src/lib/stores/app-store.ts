@@ -7,7 +7,10 @@ import {
 import {
   CustomCommandScope,
   ICustomCommand,
+  ICustomCommandParameter,
   getCustomCommands,
+  getCustomCommandParameterValues,
+  saveCustomCommandParameterValues,
   getCustomCommandDuration,
   saveCustomCommands,
   saveCustomCommandDuration,
@@ -730,6 +733,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** The current repository filter text */
   private repositoryFilterText: string = ''
+  private readonly submoduleRepositories = new Map<string, Repository>()
+  private temporarySelectedRepository: Repository | null = null
+  private nextTemporaryRepositoryId = -1
 
   private currentMergeTreePromise: Promise<void> | null = null
   private readonly compareRequests = new Map<
@@ -2307,9 +2313,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _selectRepository(
-    repository: Repository | CloningRepository | null
+    repository: Repository | CloningRepository | null,
+    options: { readonly temporary?: boolean } = {}
   ): Promise<Repository | null> {
     const previouslySelectedRepository = this.selectedRepository
+    const previouslySelectedTemporary =
+      previouslySelectedRepository === this.temporarySelectedRepository
+    if (options.temporary !== true) {
+      this.temporarySelectedRepository = null
+    }
 
     // do this quick check to see if we have a tutorial repository
     // cause if its not we can quickly hide the tutorial pane
@@ -2340,13 +2352,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return Promise.resolve(null)
     }
 
-    setNumber(LastSelectedRepositoryIDKey, repository.id)
+    if (options.temporary !== true) {
+      setNumber(LastSelectedRepositoryIDKey, repository.id)
+    }
 
-    const previousRepositoryId = previouslySelectedRepository
-      ? previouslySelectedRepository.id
-      : null
+    const previousRepositoryId =
+      previouslySelectedRepository && !previouslySelectedTemporary
+        ? previouslySelectedRepository.id
+        : null
 
-    this.updateRecentRepositories(previousRepositoryId, repository.id)
+    if (options.temporary !== true) {
+      this.updateRecentRepositories(previousRepositoryId, repository.id)
+    }
 
     // if repository might be marked missing, try checking if it has been restored
     const refreshedRepository = await this.recoverMissingRepository(repository)
@@ -3111,7 +3128,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const selectedRepository = this.selectedRepository
     let newSelectedRepository: Repository | CloningRepository | null =
       this.selectedRepository
-    if (selectedRepository) {
+    if (
+      selectedRepository === this.temporarySelectedRepository &&
+      selectedRepository instanceof Repository
+    ) {
+      newSelectedRepository = selectedRepository
+    } else if (selectedRepository) {
       const r =
         this.repositories.find(
           r =>
@@ -4226,9 +4248,75 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _listSubmodules(
-    repository: Repository
+    repository: Repository,
+    onPathsLoaded?: (paths: ReadonlyArray<string>) => void
   ): Promise<ReadonlyArray<SubmoduleEntry>> {
-    return listSubmodules(repository, { failOnError: true, recursive: false })
+    return listSubmodules(repository, {
+      failOnError: true,
+      recursive: false,
+      onPathsLoaded,
+    })
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _openSubmoduleRepository(
+    parentRepository: Repository,
+    submodulePath: string
+  ): Promise<Repository | null> {
+    const path = Path.resolve(parentRepository.path, submodulePath)
+    const relativePath = Path.relative(
+      Path.resolve(parentRepository.path),
+      path
+    )
+    if (
+      relativePath.length === 0 ||
+      relativePath === '..' ||
+      relativePath.startsWith(`..${Path.sep}`) ||
+      Path.isAbsolute(relativePath)
+    ) {
+      throw new Error('Submodule path must be inside its parent repository.')
+    }
+
+    const existing = this.repositories.find(
+      repository => Path.resolve(repository.path) === path
+    )
+    if (existing !== undefined) {
+      return this._selectRepository(existing)
+    }
+
+    const type = await getRepositoryType(path)
+    if (type.kind !== 'regular') {
+      throw new Error(`${path} isn't an initialized Git repository.`)
+    }
+
+    const repositoryPath = Path.resolve(type.topLevelWorkingDirectory)
+    const registeredRepository = this.repositories.find(
+      candidate => Path.resolve(candidate.path) === repositoryPath
+    )
+    if (registeredRepository !== undefined) {
+      return this._selectRepository(registeredRepository)
+    }
+
+    let repository = this.submoduleRepositories.get(repositoryPath)
+    if (
+      repository === undefined ||
+      Path.resolve(repository.resolvedGitDir) !== Path.resolve(type.gitDir)
+    ) {
+      repository = new Repository(
+        repositoryPath,
+        this.nextTemporaryRepositoryId--,
+        null,
+        false,
+        null,
+        {},
+        false,
+        type.gitDir
+      )
+      this.submoduleRepositories.set(repositoryPath, repository)
+    }
+
+    this.temporarySelectedRepository = repository
+    return this._selectRepository(repository, { temporary: true })
   }
 
   public async _addSubmodule(
@@ -4315,6 +4403,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
         includingStatus: false,
         clearPartialState: false,
       })
+    } else if (section === RepositorySectionTab.Submodules) {
+      refreshSectionPromise = Promise.resolve()
     } else {
       return assertNever(section, `Unknown section: ${section}`)
     }
@@ -7949,7 +8039,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public async _runCustomCommand(
     repository: Repository,
     id: string,
-    scope: CustomCommandScope
+    scope: CustomCommandScope,
+    parameters?: ReadonlyArray<ICustomCommandParameter>
   ): Promise<void> {
     try {
       if (isCustomCommandActive(this.customCommandStore.getTask(repository))) {
@@ -7966,11 +8057,47 @@ export class AppStore extends TypedBaseStore<IAppState> {
           'This custom command no longer exists. Open Configure commands to update the list.'
         )
       }
+      if ((command.parameters?.length ?? 0) > 0 && parameters === undefined) {
+        await this._showPopup({
+          type: PopupType.CustomCommandParameters,
+          repository,
+          scope,
+          command,
+          parameters: getCustomCommandParameterValues(
+            localStorage,
+            repository.path,
+            scope,
+            command
+          ),
+        })
+        return
+      }
+      const definitions = command.parameters ?? []
+      const supplied = parameters ?? []
+      if (
+        definitions.length !== supplied.length ||
+        definitions.some(
+          (p, index) =>
+            p.name !== supplied[index]?.name ||
+            typeof supplied[index]?.value !== 'string'
+        )
+      ) {
+        throw new Error(
+          'Command parameters changed. Open the command again to enter their values.'
+        )
+      }
       this.customCommandStore.start(
         repository,
         command,
         getCustomCommandDuration(localStorage, repository.path, command),
-        onOutput => this._executeCustomCommand(repository, command, onOutput)
+        onOutput =>
+          this._executeCustomCommand(
+            repository,
+            command,
+            onOutput,
+            supplied,
+            scope
+          )
       )
       await this._showCustomCommandTask(repository)
     } catch (error) {
@@ -8020,17 +8147,40 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _executeCustomCommand(
     repository: Repository,
     command: ICustomCommand,
-    onOutput: (chunk: Buffer) => void
+    onOutput: (chunk: Buffer) => void,
+    parameters: ReadonlyArray<ICustomCommandParameter> = [],
+    scope?: CustomCommandScope
   ) {
     const startedAt = performance.now()
     const execution = startCustomCommand(
       repository.path,
       command.command,
-      onOutput
+      onOutput,
+      undefined,
+      parameters
     )
     return {
       ...execution,
       result: execution.result.then(result => {
+        if (scope !== undefined && parameters.length > 0) {
+          try {
+            saveCustomCommandParameterValues(
+              localStorage,
+              repository.path,
+              scope,
+              command,
+              parameters,
+              result
+            )
+          } catch (error) {
+            this.emitError(
+              new Error(
+                'The command succeeded, but its parameter values could not be saved.',
+                { cause: error }
+              )
+            )
+          }
+        }
         if (result.kind === 'exited' && result.exitCode === 0) {
           try {
             saveCustomCommandDuration(

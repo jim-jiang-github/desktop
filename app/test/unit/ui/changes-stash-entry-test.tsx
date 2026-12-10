@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, before, describe, it, mock } from 'node:test'
 import * as React from 'react'
-import * as Path from 'path'
 import { render, screen, fireEvent, waitFor } from '../../helpers/ui/render'
 import { createState } from '../../helpers/changes-state-helper'
 import { Repository } from '../../../src/models/repository'
@@ -134,11 +133,13 @@ describe('Changes sidebar stash entry', () => {
   })
 
   it('opens a changed submodule as a repository on double-click', async () => {
-    const openOrAddRepository = mock.fn(async () => null)
+    const openSubmoduleRepository = mock.fn(
+      async (_repository: Repository, _path: string) => null
+    )
     const openInEditor = mock.fn()
     const postError = mock.fn()
     const dispatcher = {
-      openOrAddRepository,
+      openSubmoduleRepository,
       postError,
       setCommitMessage: () => {},
     } as unknown as Dispatcher
@@ -183,16 +184,19 @@ describe('Changes sidebar stash entry', () => {
     render(<FilterChangesList {...props} />)
 
     fireEvent.doubleClick(screen.getByRole('button', { name: submodule.path }))
-    await waitFor(() => assert.equal(openOrAddRepository.mock.callCount(), 1))
-    assert.deepEqual(openOrAddRepository.mock.calls[0].arguments, [
-      Path.join(props.repository.path, submodule.path),
+    await waitFor(() =>
+      assert.equal(openSubmoduleRepository.mock.callCount(), 1)
+    )
+    assert.deepEqual(openSubmoduleRepository.mock.calls[0].arguments, [
+      props.repository,
+      submodule.path,
     ])
     assert.equal(openInEditor.mock.callCount(), 0)
     fireEvent.doubleClick(screen.getByRole('button', { name: file.path }))
     assert.deepEqual(openInEditor.mock.calls[0].arguments, [file.path])
     fireEvent.doubleClick(screen.getByRole('button', { name: removed.path }))
     assert.match(postError.mock.calls[0].arguments[0].message, /deleted/)
-    assert.equal(openOrAddRepository.mock.callCount(), 1)
+    assert.equal(openSubmoduleRepository.mock.callCount(), 1)
   })
 
   for (const releaseChannel of ['custom', 'production']) {

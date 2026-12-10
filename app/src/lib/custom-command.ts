@@ -12,6 +12,85 @@ export interface ICustomCommand {
   readonly id: string
   readonly name: string
   readonly command: string
+  readonly parameters?: ReadonlyArray<ICustomCommandParameter>
+}
+
+/** A PowerShell variable and its configured initial value. */
+export interface ICustomCommandParameter {
+  readonly name: string
+  readonly value: string
+}
+
+function isCustomCommandParameter(
+  value: unknown
+): value is ICustomCommandParameter {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'value' in value &&
+    typeof value.value === 'string'
+  )
+}
+
+function parameterStorageKey(
+  repositoryPath: string,
+  scope: CustomCommandScope,
+  id: string
+) {
+  const identity =
+    scope === 'global' ? [scope, id] : [scope, repositoryPath, id]
+  return `custom-command-parameters:${createHash('sha256')
+    .update(JSON.stringify(identity))
+    .digest('hex')}`
+}
+
+/** Fill configured parameters from the last successful run, or their defaults. */
+export function getCustomCommandParameterValues(
+  storage: Pick<Storage, 'getItem'>,
+  repositoryPath: string,
+  scope: CustomCommandScope,
+  command: ICustomCommand
+): ReadonlyArray<ICustomCommandParameter> {
+  const configured = command.parameters ?? []
+  const saved = storage.getItem(
+    parameterStorageKey(repositoryPath, scope, command.id)
+  )
+  if (saved === null) {
+    return configured
+  }
+  const values: unknown = JSON.parse(saved)
+  if (!Array.isArray(values) || !values.every(isCustomCommandParameter)) {
+    throw new Error('The saved custom command parameter values are invalid.')
+  }
+  const byName = new Map(values.map(p => [p.name.toLowerCase(), p.value]))
+  return configured.map(p => ({
+    ...p,
+    value: byName.get(p.name.toLowerCase()) ?? p.value,
+  }))
+}
+
+/** Save parameter values only after a successful command execution. */
+export function saveCustomCommandParameterValues(
+  storage: Pick<Storage, 'setItem'>,
+  repositoryPath: string,
+  scope: CustomCommandScope,
+  command: ICustomCommand,
+  parameters: ReadonlyArray<ICustomCommandParameter>,
+  result: CustomCommandResult
+) {
+  if (
+    result.kind !== 'exited' ||
+    result.exitCode !== 0 ||
+    parameters.length === 0
+  ) {
+    return
+  }
+  storage.setItem(
+    parameterStorageKey(repositoryPath, scope, command.id),
+    JSON.stringify(parameters)
+  )
 }
 
 /** The outcome of an embedded command, after its output streams have closed. */
@@ -103,7 +182,10 @@ function isCustomCommand(value: unknown): value is ICustomCommand {
     'name' in value &&
     typeof value.name === 'string' &&
     'command' in value &&
-    typeof value.command === 'string'
+    typeof value.command === 'string' &&
+    (!('parameters' in value) ||
+      (Array.isArray(value.parameters) &&
+        value.parameters.every(isCustomCommandParameter)))
   )
 }
 
@@ -126,6 +208,24 @@ export function getCustomCommandsValidationError(
   }
   if (new Set(commands.map(c => c.id)).size !== commands.length) {
     return 'Command identifiers must be unique.'
+  }
+  for (const command of commands) {
+    const parameters = command.parameters ?? []
+    if (
+      parameters.some(
+        p =>
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(p.name) ||
+          /^__githubDesktop/i.test(p.name)
+      )
+    ) {
+      return 'Parameter names must be PowerShell variable names using letters, numbers, and underscores.'
+    }
+    if (
+      new Set(parameters.map(p => p.name.toLowerCase())).size !==
+      parameters.length
+    ) {
+      return 'Give each parameter a different name.'
+    }
   }
   return null
 }
@@ -203,7 +303,11 @@ export function serializeCustomCommands(
       {
         format: 'github-desktop-custom-commands',
         version: 1,
-        commands: commands.map(({ name, command }) => ({ name, command })),
+        commands: commands.map(({ name, command, parameters }) => ({
+          name,
+          command,
+          ...(parameters === undefined ? {} : { parameters }),
+        })),
       },
       null,
       2
@@ -213,7 +317,7 @@ export function serializeCustomCommands(
 
 function isSharedCommand(
   value: unknown
-): value is Pick<ICustomCommand, 'name' | 'command'> {
+): value is Pick<ICustomCommand, 'name' | 'command' | 'parameters'> {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -222,7 +326,10 @@ function isSharedCommand(
     value.name.trim().length > 0 &&
     'command' in value &&
     typeof value.command === 'string' &&
-    value.command.trim().length > 0
+    value.command.trim().length > 0 &&
+    (!('parameters' in value) ||
+      (Array.isArray(value.parameters) &&
+        value.parameters.every(isCustomCommandParameter)))
   )
 }
 
@@ -257,18 +364,36 @@ export function importCustomCommandsFromJSON(
       name = `${entry.name.trim()} (${suffix++})`
     }
     usedNames.add(name.trim().toLowerCase())
-    return { id: randomUUID(), name, command: entry.command }
+    return {
+      id: randomUUID(),
+      name,
+      command: entry.command,
+      ...(entry.parameters === undefined
+        ? {}
+        : { parameters: entry.parameters }),
+    }
   })
+  const error = getCustomCommandsValidationError(imported)
+  if (error !== null) {
+    throw new Error(error)
+  }
   return [...existing, ...imported]
 }
 
-function buildPowerShellScript(command: string): string {
+function buildPowerShellScript(command: string, hasParameters = false): string {
   return [
     '$ErrorActionPreference = "Stop"',
     '$ProgressPreference = "SilentlyContinue"',
     '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
     '$OutputEncoding = [Console]::OutputEncoding',
     '$global:LASTEXITCODE = 0',
+    ...(hasParameters
+      ? [
+          '$__githubDesktopParameters = $env:GITHUB_DESKTOP_COMMAND_PARAMETERS | ConvertFrom-Json',
+          'foreach ($__githubDesktopParameter in $__githubDesktopParameters) { if (Get-Variable -Name $__githubDesktopParameter.name -ErrorAction SilentlyContinue) { throw "Parameter name conflicts with a PowerShell variable: $($__githubDesktopParameter.name)" }; Set-Variable -Name $__githubDesktopParameter.name -Value $__githubDesktopParameter.value -ErrorAction Stop }',
+          'Remove-Variable __githubDesktopParameters, __githubDesktopParameter -ErrorAction SilentlyContinue',
+        ]
+      : []),
     command,
     'if (-not $? -and $LASTEXITCODE -eq 0) { exit 1 }',
     'exit $LASTEXITCODE',
@@ -277,7 +402,8 @@ function buildPowerShellScript(command: string): string {
 
 /** Encode user-authored PowerShell without interpolating paths or shell arguments. */
 export function getCustomCommandArguments(
-  command: string
+  command: string,
+  hasParameters = false
 ): ReadonlyArray<string> {
   if (command.trim().length === 0) {
     throw new Error('Enter a command to run.')
@@ -290,7 +416,10 @@ export function getCustomCommandArguments(
     '-OutputFormat',
     'Text',
     '-EncodedCommand',
-    Buffer.from(buildPowerShellScript(command), 'utf16le').toString('base64'),
+    Buffer.from(
+      buildPowerShellScript(command, hasParameters),
+      'utf16le'
+    ).toString('base64'),
   ]
 }
 
@@ -299,13 +428,21 @@ export function startCustomCommand(
   repositoryPath: string,
   command: string,
   onOutput: (chunk: Buffer) => void,
-  pushRequestPath?: string
+  pushRequestPath?: string,
+  parameters: ReadonlyArray<ICustomCommandParameter> = []
 ): ICustomCommandExecution {
   if (!__WIN32__) {
     throw new Error('Custom commands are currently supported on Windows only.')
   }
 
-  const rawArgs = getCustomCommandArguments(command)
+  const hasParameters = parameters.length > 0
+  const validationError = getCustomCommandsValidationError([
+    { id: 'run', name: 'run', command, parameters },
+  ])
+  if (validationError !== null) {
+    throw new Error(validationError)
+  }
+  const rawArgs = getCustomCommandArguments(command, hasParameters)
   let args = rawArgs
   let tempScriptPath: string | null = null
 
@@ -322,7 +459,7 @@ export function startCustomCommand(
     // eslint-disable-next-line no-sync
     fs.writeFileSync(
       tempScriptPath,
-      '\uFEFF' + buildPowerShellScript(command),
+      '\uFEFF' + buildPowerShellScript(command, hasParameters),
       { encoding: 'utf8' }
     )
     args = [
@@ -362,12 +499,19 @@ export function startCustomCommand(
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     shell: false,
-    ...(pushRequestPath === undefined
+    ...(pushRequestPath === undefined && !hasParameters
       ? {}
       : {
           env: {
             ...process.env,
-            GITHUB_DESKTOP_PUSH_REQUEST: pushRequestPath,
+            ...(pushRequestPath === undefined
+              ? {}
+              : { GITHUB_DESKTOP_PUSH_REQUEST: pushRequestPath }),
+            ...(hasParameters
+              ? {
+                  GITHUB_DESKTOP_COMMAND_PARAMETERS: JSON.stringify(parameters),
+                }
+              : {}),
           },
         }),
   }
@@ -384,7 +528,7 @@ export function startCustomCommand(
       // eslint-disable-next-line no-sync
       fs.writeFileSync(
         tempScriptPath,
-        '\uFEFF' + buildPowerShellScript(command),
+        '\uFEFF' + buildPowerShellScript(command, hasParameters),
         { encoding: 'utf8' }
       )
       args = [

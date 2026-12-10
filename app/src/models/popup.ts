@@ -28,12 +28,21 @@ import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-d
 import { TerminalOutput, TerminalOutputListener } from '../lib/git'
 import type { IBYOKModel, IBYOKProvider } from '../lib/copilot/byok'
 import { WorktreeEntry } from './worktree'
-import type { CustomCommandScope, ICustomCommand } from '../lib/custom-command'
+import type {
+  CustomCommandScope,
+  ICustomCommand,
+  ICustomCommandParameter,
+} from '../lib/custom-command'
 import { GitResetMode } from '../lib/git/reset'
+
+export type SubmoduleDialogInitialMode =
+  | { readonly kind: 'add' }
+  | { readonly kind: 'remove'; readonly path: string }
 
 export enum PopupType {
   CustomCommand = 'CustomCommand',
   RunCustomCommand = 'RunCustomCommand',
+  CustomCommandParameters = 'CustomCommandParameters',
   RenameBranch = 'RenameBranch',
   DeleteBranch = 'DeleteBranch',
   DeleteRemoteBranch = 'DeleteRemoteBranch',
@@ -148,6 +157,13 @@ export type PopupDetail =
   | {
       type: PopupType.RunCustomCommand
       repository?: Repository
+    }
+  | {
+      type: PopupType.CustomCommandParameters
+      repository: Repository
+      scope: CustomCommandScope
+      command: ICustomCommand
+      parameters: ReadonlyArray<ICustomCommandParameter>
     }
   | {
       type: PopupType.CustomCommand
@@ -356,7 +372,11 @@ export type PopupDetail =
       repository: Repository
       tagName: string
     }
-  | { type: PopupType.ManageSubmodules; repository: Repository }
+  | {
+      type: PopupType.ManageSubmodules
+      repository: Repository
+      initialMode?: SubmoduleDialogInitialMode
+    }
   | {
       type: PopupType.ChooseForkSettings
       repository: RepositoryWithForkedGitHubRepository

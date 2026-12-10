@@ -1,7 +1,7 @@
 import * as React from 'react'
-import * as Path from 'path'
 import { Repository } from '../../models/repository'
 import { SubmoduleEntry } from '../../models/submodule'
+import { SubmoduleDialogInitialMode } from '../../models/popup'
 import { Dispatcher } from '../dispatcher'
 import { Dialog, DialogContent, DialogError, DialogFooter } from '../dialog'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
@@ -13,6 +13,7 @@ interface ISubmoduleDialogProps {
   readonly repository: Repository
   readonly dispatcher: Dispatcher
   readonly onDismissed: () => void
+  readonly initialMode?: SubmoduleDialogInitialMode
   readonly onSubmodulesLoaded: (
     repository: Repository,
     submodules: ReadonlyArray<SubmoduleEntry>
@@ -21,8 +22,7 @@ interface ISubmoduleDialogProps {
 
 type SubmoduleDialogMode =
   | { readonly kind: 'list' }
-  | { readonly kind: 'add' }
-  | { readonly kind: 'remove'; readonly path: string }
+  | SubmoduleDialogInitialMode
 
 interface ISubmoduleDialogState {
   readonly mode: SubmoduleDialogMode
@@ -44,7 +44,7 @@ export class SubmoduleDialog extends React.Component<
   public constructor(props: ISubmoduleDialogProps) {
     super(props)
     this.state = {
-      mode: { kind: 'list' },
+      mode: props.initialMode ?? { kind: 'list' },
       submodules: null,
       loading: true,
       working: false,
@@ -64,7 +64,10 @@ export class SubmoduleDialog extends React.Component<
   }
 
   public render() {
-    const { mode, working, error } = this.state
+    const { mode, working, error, loading, submodules } = this.state
+    const removeTargetExists =
+      mode.kind === 'remove' &&
+      submodules?.some(entry => entry.path === mode.path) === true
     const title =
       mode.kind === 'list'
         ? 'Manage submodules'
@@ -107,10 +110,13 @@ export class SubmoduleDialog extends React.Component<
           ) : (
             <OkCancelButtonGroup
               okButtonText={mode.kind === 'add' ? 'Add submodule' : 'Remove'}
-              cancelButtonText="Back"
+              cancelButtonText={
+                this.props.initialMode === undefined ? 'Back' : 'Cancel'
+              }
               onCancelButtonClick={this.onBackClick}
               okButtonDisabled={
                 working ||
+                (mode.kind === 'remove' && (loading || !removeTargetExists)) ||
                 (mode.kind === 'add' &&
                   (this.state.url.trim().length === 0 ||
                     this.state.path.trim().length === 0))
@@ -239,13 +245,16 @@ export class SubmoduleDialog extends React.Component<
     if (path !== undefined) {
       this.props.onDismissed()
       void this.props.dispatcher
-        .openOrAddRepository(Path.join(this.props.repository.path, path))
+        .openSubmoduleRepository(this.props.repository, path)
         .catch(error => this.props.dispatcher.postError(error))
     }
   }
 
   private onDismissed = () => {
-    if (this.state.mode.kind === 'list') {
+    if (
+      this.state.mode.kind === 'list' ||
+      this.props.initialMode !== undefined
+    ) {
       this.props.onDismissed()
     } else {
       this.setState({ mode: { kind: 'list' }, error: null })

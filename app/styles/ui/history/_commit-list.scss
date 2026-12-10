@@ -215,8 +215,8 @@
 
       .tag-indicator-more {
         flex: 0 0 auto;
-        width: var(--spacing);
-        margin-left: -5px;
+        padding: 0 var(--spacing-half);
+        margin-left: 1px;
         border-radius: 0 var(--border-radius) var(--border-radius) 0;
         background: var(--list-item-badge-background-color);
       }

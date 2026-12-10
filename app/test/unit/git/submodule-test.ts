@@ -21,8 +21,14 @@ describe('git/submodule', () => {
         'submodule-basic-setup'
       )
       const repository = new Repository(testRepoPath, -1, null, false)
-      const result = await listSubmodules(repository)
+      let configuredPaths: ReadonlyArray<string> = []
+      const result = await listSubmodules(repository, {
+        onPathsLoaded: paths => {
+          configuredPaths = paths
+        },
+      })
       assert.equal(result.length, 1)
+      assert.deepEqual(configuredPaths, ['foo/submodule'])
       assert.equal(result[0].sha, 'c59617b65080863c4ca72c1f191fa1b423b92223')
       assert.equal(result[0].path, 'foo/submodule')
       assert.equal(result[0].describe, 'first-tag~2')

@@ -47,6 +47,10 @@ interface ICommitProps {
    */
   readonly isDraggable?: boolean
   readonly showUnpushedIndicator: boolean
+  readonly tagPushStatuses?: ReadonlyMap<
+    string,
+    'pushed' | 'unpushed' | 'different'
+  > | null
   readonly disableSquashing?: boolean
   readonly unpushedIndicatorTitle?: string
   readonly accounts: ReadonlyArray<Account>
@@ -202,7 +206,10 @@ export class CommitListItem extends React.PureComponent<
   }
 
   private renderCommitIndicators() {
-    const tagIndicator = renderCommitListItemTags(this.props.commit.tags)
+    const tagIndicator = renderCommitListItemTags(
+      this.props.commit.tags,
+      this.props.tagPushStatuses
+    )
     const unpushedIndicator = this.renderUnpushedIndicator()
 
     if (tagIndicator || unpushedIndicator) {
@@ -268,19 +275,56 @@ function renderCommitDate(date: Date) {
   )
 }
 
-function renderCommitListItemTags(tags: ReadonlyArray<string>) {
+function renderCommitListItemTags(
+  tags: ReadonlyArray<string>,
+  statuses?: ReadonlyMap<string, 'pushed' | 'unpushed' | 'different'> | null
+) {
   if (tags.length === 0) {
     return null
   }
   const [firstTag] = tags
+  const describeStatus = (tag: string) => {
+    switch (statuses?.get(tag)) {
+      case 'pushed':
+        return 'Pushed to push remote'
+      case 'unpushed':
+        return 'Not on push remote'
+      case 'different':
+        return 'Different from remote'
+      default:
+        return 'Push status unknown'
+    }
+  }
+  const status = statuses?.get(firstTag)
+  const symbol =
+    status === 'pushed'
+      ? '✓'
+      : status === 'unpushed'
+      ? '↑'
+      : status === 'different'
+      ? '≠'
+      : '?'
+  const description = tags.map(tag => `${tag}: ${describeStatus(tag)}`)
   return (
-    <span className="tag-indicator">
+    <TooltippedContent
+      className="tag-indicator"
+      tooltip={
+        <>
+          {description.map(line => (
+            <div key={line}>{line}</div>
+          ))}
+        </>
+      }
+    >
+      <span className="sr-only">{description.join('; ')}</span>
       <span className="tag-name" key={firstTag}>
-        {firstTag}
+        {firstTag} <span aria-hidden="true">{symbol}</span>
       </span>
       {tags.length > 1 && (
-        <span key={tags.length} className="tag-indicator-more" />
+        <span key={tags.length} className="tag-indicator-more">
+          +{tags.length - 1}
+        </span>
       )}
-    </span>
+    </TooltippedContent>
   )
 }

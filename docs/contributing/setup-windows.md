@@ -181,6 +181,19 @@ command, such as `npm run build`. Choose **Save** to save the list without
 executing it. Then select a command by name from the toolbar menu to run it
 directly in an in-app execution panel, without opening an external console.
 
+Optionally add parameters to a command, with a name and a default value for
+each. Every run opens a form to review or change the values. They are supplied
+as PowerShell variables, so a command can pass them to a script, for example
+`.\build.ps1 -Configuration $Configuration`. Values are strings; convert them
+in PowerShell if needed. Parameter names use letters, numbers and underscores,
+and must not conflict with existing PowerShell variables.
+
+After a successful run, the entered values are saved locally and prefilled for
+the next run. Failed or stopped runs leave the last successful values intact.
+Repository command values are scoped to the checkout; global command values are
+shared across checkouts. Parameter values are stored unencrypted: do not use
+them for passwords, tokens or other secrets.
+
 The working directory is the selected checkout. The panel streams output and
 errors and reports
 success, a nonzero exit code, or a stopped command. It retains the latest 2,000
@@ -228,9 +241,10 @@ such as `Build (2)`. Each imported command receives a new local identity.
 Review the scripts and choose **Save** to keep them, or **Cancel** to discard the
 draft. Neither importing nor exporting executes commands.
 
-The versioned JSON file contains only command names and full PowerShell script
-text, not local command IDs, repository paths, group assignments or execution
-history. Hard-coded paths and secrets inside the scripts are **not** removed.
+The versioned JSON file contains command names, full PowerShell script text and
+configured parameter defaults, not local command IDs, repository paths, group
+assignments or last-used values. Hard-coded paths and secrets inside scripts or
+defaults are **not** removed.
 Review files before sharing or running them. Scripts referencing other local
 files still require those files on the recipient's machine. The recipient needs
 a Custom build with this import/export feature; official GitHub Desktop cannot

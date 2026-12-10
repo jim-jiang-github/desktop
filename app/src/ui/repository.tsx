@@ -1,3 +1,4 @@
+import * as Path from 'path'
 import * as React from 'react'
 import { Repository } from '../models/repository'
 import { Commit, CommitOneLine } from '../models/commit'
@@ -37,6 +38,8 @@ import { PullRequestSuggestedNextAction } from '../models/pull-request'
 import { clamp } from '../lib/clamp'
 import { Emoji } from '../lib/emoji'
 import { PopupType } from '../models/popup'
+import { SubmoduleEntry } from '../models/submodule'
+import { SubmodulesView } from './repositories-list/submodules-view'
 
 interface IRepositoryViewProps {
   readonly repository: Repository
@@ -149,12 +152,16 @@ interface IRepositoryViewState {
   readonly compareListScrollTop: number
   readonly stashRepositoryPath: string | null
   readonly stashSidebarHost: HTMLDivElement | null
+  readonly submodules: ReadonlyArray<SubmoduleEntry> | null
+  readonly submodulesLoading: boolean
+  readonly submodulesError: string | null
 }
 
 const enum Tab {
   Changes = 0,
   History = 1,
   Stashes = 2,
+  Submodules = 3,
 }
 
 export class RepositoryView extends React.Component<
@@ -173,6 +180,10 @@ export class RepositoryView extends React.Component<
 
   private focusHistoryNeeded: boolean = false
   private focusChangesNeeded: boolean = false
+  private mounted = false
+  private submoduleRequest = 0
+  private userSelectedTab = false
+  private autoSelectedSubmodules = false
 
   public constructor(props: IRepositoryViewProps) {
     super(props)
@@ -182,17 +193,53 @@ export class RepositoryView extends React.Component<
       compareListScrollTop: 0,
       stashRepositoryPath: null,
       stashSidebarHost: null,
+      submodules: null,
+      submodulesLoading: true,
+      submodulesError: null,
     }
   }
 
   public setFocusHistoryNeeded(): void {
+    this.userSelectedTab = true
+    this.autoSelectedSubmodules = false
     this.setState({ stashRepositoryPath: null })
     this.focusHistoryNeeded = true
   }
 
   public setFocusChangesNeeded(): void {
+    this.userSelectedTab = true
+    this.autoSelectedSubmodules = false
     this.setState({ stashRepositoryPath: null })
     this.focusChangesNeeded = true
+  }
+
+  public selectSubmodulesIfPresent(): void {
+    this.userSelectedTab = false
+    this.autoSelectedSubmodules = false
+    void this.loadSubmodules(true)
+  }
+
+  public updateSubmodules(
+    repository: Repository,
+    submodules: ReadonlyArray<SubmoduleEntry>
+  ): void {
+    if (
+      repository.id === this.props.repository.id &&
+      repository.path === this.props.repository.path
+    ) {
+      this.submoduleRequest++
+      this.setState({
+        submodules,
+        submodulesLoading: false,
+        submodulesError: null,
+      })
+      if (
+        submodules.length === 0 &&
+        this.props.state.selectedSection === RepositorySectionTab.Submodules
+      ) {
+        this.changeToChangesSection()
+      }
+    }
   }
 
   public scrollCompareListToTop(): void {
@@ -223,14 +270,11 @@ export class RepositoryView extends React.Component<
   }
 
   private renderTabs(): JSX.Element {
-    const selectedTab = this.isShowingStashes
-      ? Tab.Stashes
-      : this.props.state.selectedSection === RepositorySectionTab.Changes
-      ? Tab.Changes
-      : Tab.History
+    const tabs = this.tabs
+    const selectedIndex = Math.max(0, tabs.indexOf(this.selectedTab))
 
     return (
-      <TabBar selectedIndex={selectedTab} onTabClicked={this.onTabClicked}>
+      <TabBar selectedIndex={selectedIndex} onTabClicked={this.onTabBarClicked}>
         <span className="with-indicator" id="changes-tab">
           <span>Changes</span>
           {this.renderChangesBadge()}
@@ -247,6 +291,11 @@ export class RepositoryView extends React.Component<
                 this.props.state.changesState.repositoryStashes.length
               }
             />
+          </span>
+        )}
+        {this.hasSubmodules && (
+          <span className="with-indicator" id="submodules-tab">
+            <span>Submodules</span>
           </span>
         )}
       </TabBar>
@@ -359,6 +408,8 @@ export class RepositoryView extends React.Component<
       localCommitSHAs,
       localTags,
       tagsToPush,
+      isPushPullFetchInProgress,
+      lastFetched,
       multiCommitOperationState: mcos,
     } = state
     const { tip } = branchesState
@@ -392,6 +443,9 @@ export class RepositoryView extends React.Component<
         onCherryPick={this.props.onCherryPick}
         compareListScrollTop={scrollTop}
         tagsToPush={tagsToPush}
+        remote={remote}
+        isPushPullFetchInProgress={isPushPullFetchInProgress}
+        lastFetched={lastFetched}
         aheadBehindStore={aheadBehindStore}
         isMultiCommitOperationInProgress={mcos !== null}
         askForConfirmationOnCheckoutCommit={
@@ -410,6 +464,8 @@ export class RepositoryView extends React.Component<
       return this.renderChangesSidebar()
     } else if (selectedSection === RepositorySectionTab.History) {
       return this.renderCompareSidebar()
+    } else if (selectedSection === RepositorySectionTab.Submodules) {
+      return <div className="submodules-sidebar">Direct submodules</div>
     } else {
       return assertNever(selectedSection, 'Unknown repository section')
     }
@@ -653,7 +709,10 @@ export class RepositoryView extends React.Component<
 
   private onOpenSubmodule = (fullPath: string) => {
     this.props.dispatcher.incrementMetric('openSubmoduleFromDiffCount')
-    this.props.dispatcher.openOrAddRepository(fullPath)
+    const submodulePath = Path.relative(this.props.repository.path, fullPath)
+    void this.props.dispatcher
+      .openSubmoduleRepository(this.props.repository, submodulePath)
+      .catch(error => this.props.dispatcher.postError(error))
   }
 
   private onChangeImageDiffType = (imageDiffType: ImageDiffType) => {
@@ -666,6 +725,17 @@ export class RepositoryView extends React.Component<
       return this.renderContentForChanges()
     } else if (selectedSection === RepositorySectionTab.History) {
       return this.renderContentForHistory()
+    } else if (selectedSection === RepositorySectionTab.Submodules) {
+      return (
+        <SubmodulesView
+          repository={this.props.repository}
+          dispatcher={this.props.dispatcher}
+          submodules={this.state.submodules}
+          loading={this.state.submodulesLoading}
+          error={this.state.submodulesError}
+          onRefresh={this.refreshSubmodules}
+        />
+      )
     } else {
       return assertNever(selectedSection, 'Unknown repository section')
     }
@@ -699,14 +769,20 @@ export class RepositoryView extends React.Component<
   }
 
   public componentDidMount() {
+    this.mounted = true
     window.addEventListener('keydown', this.onGlobalKeyDown)
+    void this.loadSubmodules(true)
   }
 
   public componentWillUnmount() {
+    this.mounted = false
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   }
 
   public componentDidUpdate(prevProps: IRepositoryViewProps): void {
+    if (prevProps.state.selectedSection !== this.props.state.selectedSection) {
+      this.userSelectedTab = true
+    }
     if (
       this.state.stashRepositoryPath !== null &&
       (prevProps.repository.path !== this.props.repository.path ||
@@ -741,46 +817,120 @@ export class RepositoryView extends React.Component<
   }
 
   private changeTab(backwards: boolean) {
-    if (__RELEASE_CHANNEL__ === 'custom') {
-      const current = this.isShowingStashes
-        ? Tab.Stashes
-        : this.props.state.selectedSection === RepositorySectionTab.Changes
-        ? Tab.Changes
-        : Tab.History
-      this.onTabClicked((current + (backwards ? 2 : 1)) % 3)
-      return
-    }
-    const section =
-      this.props.state.selectedSection === RepositorySectionTab.History
-        ? RepositorySectionTab.Changes
-        : RepositorySectionTab.History
-
-    this.props.dispatcher.changeRepositorySection(
-      this.props.repository,
-      section
-    )
+    const tabs = this.tabs
+    const currentIndex = tabs.indexOf(this.selectedTab)
+    const startIndex = currentIndex === -1 ? 0 : currentIndex
+    const nextIndex =
+      (startIndex + (backwards ? tabs.length - 1 : 1)) % tabs.length
+    this.onTabClicked(tabs[nextIndex])
   }
 
   private onTabClicked = (tab: Tab) => {
+    this.userSelectedTab = true
+    this.autoSelectedSubmodules = false
     if (tab === Tab.Stashes) {
       this.onShowStashes()
       return
     }
+
     this.setState({ stashRepositoryPath: null })
     const section =
       tab === Tab.History
         ? RepositorySectionTab.History
+        : tab === Tab.Submodules
+        ? RepositorySectionTab.Submodules
         : RepositorySectionTab.Changes
 
     this.props.dispatcher.changeRepositorySection(
       this.props.repository,
       section
     )
-    if (!!section) {
+    if (section === RepositorySectionTab.History) {
       this.props.dispatcher.updateCompareForm(this.props.repository, {
         showBranchList: false,
       })
     }
+  }
+
+  private onTabBarClicked = (index: number) => {
+    const tab = this.tabs[index]
+    if (tab !== undefined) {
+      this.onTabClicked(tab)
+    }
+  }
+
+  private refreshSubmodules = () => {
+    void this.loadSubmodules(false)
+  }
+
+  private changeToChangesSection() {
+    this.userSelectedTab = true
+    this.autoSelectedSubmodules = false
+    this.setState({ stashRepositoryPath: null })
+    void this.props.dispatcher
+      .changeRepositorySection(
+        this.props.repository,
+        RepositorySectionTab.Changes
+      )
+      .catch(error => this.props.dispatcher.postError(error))
+  }
+
+  private async loadSubmodules(selectIfPresent: boolean) {
+    const request = ++this.submoduleRequest
+    this.setState({ submodulesLoading: true, submodulesError: null })
+    try {
+      const onPathsLoaded = (paths: ReadonlyArray<string>) => {
+        if (!this.mounted || request !== this.submoduleRequest) {
+          return
+        }
+
+        this.setState({
+          submodules: paths.map(path => new SubmoduleEntry('', path, '')),
+        })
+        if (selectIfPresent && paths.length > 0 && !this.userSelectedTab) {
+          this.autoSelectSubmodules()
+        }
+      }
+      const submodules = await this.props.dispatcher.listSubmodules(
+        this.props.repository,
+        onPathsLoaded
+      )
+      if (!this.mounted || request !== this.submoduleRequest) {
+        return
+      }
+      this.setState({ submodules, submodulesLoading: false })
+      if (
+        submodules.length === 0 &&
+        (this.autoSelectedSubmodules ||
+          (!this.userSelectedTab &&
+            this.props.state.selectedSection ===
+              RepositorySectionTab.Submodules))
+      ) {
+        this.changeToChangesSection()
+      }
+      if (selectIfPresent && submodules.length > 0 && !this.userSelectedTab) {
+        this.autoSelectSubmodules()
+      }
+    } catch (error) {
+      log.error('Failed to load repository submodules', error)
+      if (this.mounted && request === this.submoduleRequest) {
+        this.setState({
+          submodulesLoading: false,
+          submodulesError: `Could not load submodules: ${error}`,
+        })
+      }
+    }
+  }
+
+  private autoSelectSubmodules() {
+    this.userSelectedTab = true
+    this.autoSelectedSubmodules = true
+    void this.props.dispatcher
+      .changeRepositorySection(
+        this.props.repository,
+        RepositorySectionTab.Submodules
+      )
+      .catch(error => this.props.dispatcher.postError(error))
   }
 
   private get isShowingStashes() {
@@ -788,6 +938,33 @@ export class RepositoryView extends React.Component<
       __RELEASE_CHANNEL__ === 'custom' &&
       this.state.stashRepositoryPath === this.props.repository.path
     )
+  }
+
+  private get hasSubmodules() {
+    return this.state.submodules !== null
+      ? this.state.submodules.length > 0
+      : this.state.submodulesError !== null
+  }
+
+  private get tabs(): ReadonlyArray<Tab> {
+    const tabs: Tab[] = [Tab.Changes, Tab.History]
+    if (__RELEASE_CHANNEL__ === 'custom') {
+      tabs.push(Tab.Stashes)
+    }
+    if (this.hasSubmodules) {
+      tabs.push(Tab.Submodules)
+    }
+    return tabs
+  }
+
+  private get selectedTab(): Tab {
+    return this.isShowingStashes
+      ? Tab.Stashes
+      : this.props.state.selectedSection === RepositorySectionTab.Changes
+      ? Tab.Changes
+      : this.props.state.selectedSection === RepositorySectionTab.History
+      ? Tab.History
+      : Tab.Submodules
   }
 
   private onShowStashes = () => {

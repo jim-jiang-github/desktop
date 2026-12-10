@@ -126,12 +126,45 @@ export async function updateSubmodulesAfterOperation<T extends Progress>(
 
 export async function listSubmodules(
   repository: Repository,
-  options?: { readonly failOnError?: boolean; readonly recursive?: boolean }
+  options?: {
+    readonly failOnError?: boolean
+    readonly recursive?: boolean
+    readonly onPathsLoaded?: (paths: ReadonlyArray<string>) => void
+  }
 ): Promise<ReadonlyArray<SubmoduleEntry>> {
   const [submodulesFile, submodulesDir] = await Promise.all([
     pathExists(join(repository.path, '.gitmodules')),
     pathExists(join(repository.path, '.git', 'modules')),
   ])
+
+  if (submodulesFile && options?.onPathsLoaded !== undefined) {
+    const { stdout, exitCode } = await git(
+      [
+        'config',
+        '--null',
+        '--file',
+        '.gitmodules',
+        '--get-regexp',
+        '^submodule\\..*\\.path$',
+      ],
+      repository.path,
+      'listSubmodulePaths',
+      { successExitCodes: new Set([0, 1, 128]) }
+    )
+    if (exitCode !== 128) {
+      const paths =
+        exitCode === 1
+          ? []
+          : stdout
+              .split('\0')
+              .filter(entry => entry.length > 0)
+              .map(entry => {
+                const separator = entry.indexOf('\n')
+                return separator === -1 ? entry : entry.slice(separator + 1)
+              })
+      options.onPathsLoaded(paths)
+    }
+  }
 
   if (!submodulesFile && !submodulesDir) {
     // repo path + .gitmodules and + .git/modules covers the vast majority of

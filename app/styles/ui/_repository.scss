@@ -17,6 +17,103 @@
     gap: var(--spacing);
   }
 
+  .submodules-sidebar {
+    padding: var(--spacing);
+    color: var(--text-secondary-color);
+  }
+
+  .submodules-view {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: calc(var(--spacing) * 2);
+  }
+
+  .submodules-view-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing);
+  }
+
+  .submodules-view-header h2 {
+    margin: 0;
+  }
+
+  .submodules-view-header p {
+    margin: var(--spacing-half) 0 0;
+    color: var(--text-secondary-color);
+  }
+
+  .submodules-view-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-half);
+  }
+
+  .submodules-view-loading {
+    color: var(--text-secondary-color);
+  }
+
+  .submodules-view-list {
+    margin-top: var(--spacing);
+  }
+
+  .submodules-view-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing);
+    padding: var(--spacing) var(--spacing-half);
+    border-bottom: var(--base-border);
+    min-width: 0;
+    transition: background-color 100ms ease-in-out;
+
+    &:hover {
+      background: var(--tab-bar-hover-background-color);
+    }
+
+    .submodule-open {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      padding: 0;
+      background: none;
+      color: var(--text-color);
+      text-align: left;
+      cursor: pointer;
+
+      &:hover:not(:disabled) strong {
+        color: var(--text-link-color);
+        text-decoration: underline;
+      }
+
+      &:disabled {
+        color: var(--text-secondary-color);
+        cursor: default;
+      }
+    }
+  }
+
+  .submodules-view-details {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: var(--spacing-half);
+    overflow-wrap: anywhere;
+  }
+
+  .submodules-view-details span {
+    color: var(--text-secondary-color);
+  }
+
+  .submodules-view-details strong {
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .submodules-view-error {
+    color: var(--error-color);
+  }
+
   &-sidebar {
     display: flex;
     flex-direction: column;
@@ -24,6 +121,12 @@
 
     .tab-bar {
       flex-shrink: 0;
+      overflow-x: auto;
+
+      .tab-bar-item {
+        flex: 1 0 auto;
+        padding: 0 var(--spacing-half);
+      }
     }
 
     .panel {

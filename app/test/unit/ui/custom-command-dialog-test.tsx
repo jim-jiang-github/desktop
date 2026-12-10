@@ -13,12 +13,14 @@ import {
   CustomCommandScope,
   CustomCommandResult,
   ICustomCommand,
+  ICustomCommandParameter,
   importCustomCommandsFromJSON,
   serializeCustomCommands,
 } from '../../../src/lib/custom-command'
 import { Repository } from '../../../src/models/repository'
 import { CustomCommandStore } from '../../../src/lib/stores/custom-command-store'
 import { CustomCommandDialog } from '../../../src/ui/custom-command/custom-command-dialog'
+import { CustomCommandParametersDialog } from '../../../src/ui/custom-command/custom-command-parameters-dialog'
 import { DialogStackContext } from '../../../src/ui/dialog/dialog'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 
@@ -101,6 +103,80 @@ describe('custom command dialog', () => {
     { id: 'build', name: 'Build', command: 'npm run build' },
     { id: 'test', name: 'Test', command: 'npm test' },
   ]
+
+  it('configures parameter names and default values', async () => {
+    const { calls } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Add parameter' }))
+    fireEvent.change(screen.getByLabelText('Parameter 1 name'), {
+      target: { value: 'Configuration' },
+    })
+    fireEvent.change(screen.getByLabelText('Parameter 1 default value'), {
+      target: { value: 'Release' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }))
+    await waitFor(() => assert.equal(calls.length, 1))
+    assert.deepEqual(calls[0].commands[0].parameters, [
+      { name: 'Configuration', value: 'Release' },
+    ])
+  })
+
+  it('removes one parameter without changing the others', async () => {
+    const { calls } = setup([
+      {
+        ...initialCommands[0],
+        parameters: [
+          { name: 'Host', value: 'server' },
+          { name: 'User', value: 'alice' },
+          { name: 'File', value: 'key' },
+        ],
+      },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove parameter 2' }))
+    assert.equal(
+      (screen.getByLabelText('Parameter 2 name') as HTMLInputElement).value,
+      'File'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }))
+    await waitFor(() => assert.equal(calls.length, 1))
+    assert.deepEqual(calls[0].commands[0].parameters, [
+      { name: 'Host', value: 'server' },
+      { name: 'File', value: 'key' },
+    ])
+  })
+
+  it('allows changing values for one execution without changing the configured input', async () => {
+    const initial = [{ name: 'Configuration', value: 'Release' }]
+    const run = mock.fn(
+      async (
+        _repository: Repository,
+        _id: string,
+        _scope: CustomCommandScope,
+        _parameters?: ReadonlyArray<ICustomCommandParameter>
+      ) => {}
+    )
+    const repository = new Repository('C:\\repo\\worktree', 1, null, false)
+    const view = render(
+      <DialogStackContext.Provider value={{ isTopMost: true }}>
+        <CustomCommandParametersDialog
+          command={initialCommands[0]}
+          repository={repository}
+          scope="repository"
+          dispatcher={{ runCustomCommand: run }}
+          parameters={initial}
+          onDismissed={() => {}}
+        />
+      </DialogStackContext.Provider>
+    )
+    unmount = view.unmount
+    fireEvent.change(screen.getByLabelText('$Configuration'), {
+      target: { value: 'Debug' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    assert.deepEqual(run.mock.calls[0].arguments[3], [
+      { name: 'Configuration', value: 'Debug' },
+    ])
+    assert.deepEqual(initial, [{ name: 'Configuration', value: 'Release' }])
+  })
 
   function setup(
     commands: ReadonlyArray<ICustomCommand> = initialCommands,

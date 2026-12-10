@@ -4,6 +4,7 @@ import { Repository } from '../../models/repository'
 import {
   CustomCommandScope,
   ICustomCommand,
+  ICustomCommandParameter,
   getCustomCommandsValidationError,
 } from '../../lib/custom-command'
 import { Dispatcher } from '../dispatcher'
@@ -13,6 +14,8 @@ import { Button } from '../lib/button'
 import { Select } from '../lib/select'
 import { TextBox } from '../lib/text-box'
 import { TextArea } from '../lib/text-area'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
 
 interface ICustomCommandDialogProps {
   readonly repository: Repository
@@ -73,6 +76,37 @@ export function CustomCommandDialog(props: ICustomCommandDialogProps) {
     (command: string) => {
       setCommands(current =>
         current.map(c => (c.id === selectedId ? { ...c, command } : c))
+      )
+    },
+    [selectedId]
+  )
+
+  const onAddParameter = React.useCallback(() => {
+    setCommands(current =>
+      current.map(c =>
+        c.id === selectedId
+          ? {
+              ...c,
+              parameters: [...(c.parameters ?? []), { name: '', value: '' }],
+            }
+          : c
+      )
+    )
+  }, [selectedId])
+
+  const onParameterChanged = React.useCallback(
+    (index: number, parameter: ICustomCommandParameter | null) => {
+      setCommands(current =>
+        current.map(c =>
+          c.id === selectedId
+            ? {
+                ...c,
+                parameters: (c.parameters ?? []).flatMap((p, i) =>
+                  i === index ? (parameter === null ? [] : [parameter]) : [p]
+                ),
+              }
+            : c
+        )
       )
     },
     [selectedId]
@@ -252,6 +286,29 @@ export function CustomCommandDialog(props: ICustomCommandDialogProps) {
               disabled={busy}
               placeholder="npm run build"
             />
+            <h3>Parameters</h3>
+            <p>
+              Values are available as PowerShell variables, for example
+              <code> $Configuration</code>. You can change them before each run.
+            </p>
+            {(selected.parameters ?? []).length > 0 && (
+              <div className="command-parameter-headings" aria-hidden={true}>
+                <span>Parameter name</span>
+                <span>Default value</span>
+              </div>
+            )}
+            {(selected.parameters ?? []).map((parameter, index) => (
+              <ParameterEditor
+                key={index}
+                index={index}
+                parameter={parameter}
+                disabled={busy}
+                onChanged={onParameterChanged}
+              />
+            ))}
+            <Button type="button" onClick={onAddParameter} disabled={busy}>
+              Add parameter
+            </Button>
           </>
         )}
         {validationError !== null && <p role="alert">{validationError}</p>}
@@ -271,7 +328,9 @@ export function CustomCommandDialog(props: ICustomCommandDialogProps) {
           Only run commands you trust. They run with your Windows permissions.
           Commands are saved only on this computer, not in Git. Do not store
           secrets here. Exported files contain the full script text, including
-          any hard-coded paths or secrets. Check them before sharing.
+          any hard-coded paths or secrets, as well as parameter defaults.
+          Parameter values from successful runs are saved locally. Check exports
+          before sharing.
         </p>
       </DialogContent>
       <DialogFooter>
@@ -282,5 +341,57 @@ export function CustomCommandDialog(props: ICustomCommandDialogProps) {
         />
       </DialogFooter>
     </Dialog>
+  )
+}
+
+function ParameterEditor(props: {
+  readonly index: number
+  readonly parameter: ICustomCommandParameter
+  readonly disabled: boolean
+  readonly onChanged: (
+    index: number,
+    value: ICustomCommandParameter | null
+  ) => void
+}) {
+  const onName = React.useCallback(
+    (name: string) =>
+      props.onChanged(props.index, { ...props.parameter, name }),
+    [props]
+  )
+  const onValue = React.useCallback(
+    (value: string) =>
+      props.onChanged(props.index, { ...props.parameter, value }),
+    [props]
+  )
+  const onRemove = React.useCallback(
+    () => props.onChanged(props.index, null),
+    [props]
+  )
+  return (
+    <div className="command-parameter-row">
+      <TextBox
+        ariaLabel={`Parameter ${props.index + 1} name`}
+        value={props.parameter.name}
+        onValueChanged={onName}
+        disabled={props.disabled}
+        placeholder="Configuration"
+      />
+      <TextBox
+        ariaLabel={`Parameter ${props.index + 1} default value`}
+        value={props.parameter.value}
+        onValueChanged={onValue}
+        disabled={props.disabled}
+        placeholder="Release"
+      />
+      <Button
+        type="button"
+        onClick={onRemove}
+        disabled={props.disabled}
+        ariaLabel={`Remove parameter ${props.index + 1}`}
+        className="command-parameter-remove"
+      >
+        <Octicon symbol={octicons.x} />
+      </Button>
+    </div>
   )
 }
